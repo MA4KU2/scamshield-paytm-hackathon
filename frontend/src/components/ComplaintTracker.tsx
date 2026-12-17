@@ -1,23 +1,25 @@
-import { useState } from 'react';
-import { FileWarning, Send } from 'lucide-react';
-import type { FraudComplaintRecord } from '../types/scamshield';
+import { useEffect, useState } from 'react';
+import { Check, Copy, FileWarning, Send } from 'lucide-react';
+import type { ComplaintRecord, ComplaintRequest } from '../types/scamshield';
 
 interface ComplaintTrackerProps {
-  complaints: FraudComplaintRecord[];
+  complaints: ComplaintRecord[];
   prefill?: {
     transaction_id: string;
     payee_upi: string;
     amount: number;
+    category?: string;
   } | null;
-  onSubmitComplaint: (payload: {
-    transaction_id: string;
-    payee_upi: string;
-    amount: number;
-    category: string;
-    description: string;
-    evidence_summary: string;
-  }) => Promise<void>;
+  onSubmitComplaint: (payload: ComplaintRequest) => Promise<void>;
 }
+
+const SAMPLE_STEPS = [
+  { label: 'Filed with reference NCRP-1930-SAMPLE', time: 'Sample', done: true },
+  { label: 'Device & call-state evidence attached', time: 'Sample', done: true },
+  { label: 'Beneficiary bank notified for VPA review', time: 'Sample', done: true },
+  { label: 'Payee VPA flagged in mule DB', time: 'Sample', done: true },
+  { label: '1930 portal status: Acknowledged (mock)', time: 'Sample', done: true },
+];
 
 export function ComplaintTracker({
   complaints,
@@ -27,34 +29,78 @@ export function ComplaintTracker({
   const [txnId, setTxnId] = useState(prefill?.transaction_id ?? 'TXN-904218');
   const [payeeUpi, setPayeeUpi] = useState(prefill?.payee_upi ?? 'cbi.verify.dept@okaxis');
   const [amount, setAmount] = useState(String(prefill?.amount ?? 48500));
-  const [category, setCategory] = useState('Digital Arrest / Impersonation');
+  const [category, setCategory] = useState(prefill?.category ?? 'Digital Arrest Impersonation');
+  const [lostMoney, setLostMoney] = useState(false);
   const [description, setDescription] = useState(
-    'Caller claimed to be from cyber cell and pressured me into an urgent UPI transfer.'
+    'ScamShield blocked this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
   );
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (prefill) {
+      setTxnId(prefill.transaction_id);
+      setPayeeUpi(prefill.payee_upi);
+      setAmount(String(prefill.amount));
+      if (prefill.category) setCategory(prefill.category);
+    }
+  }, [prefill]);
+
+  const handleLostMoneyChange = (lost: boolean) => {
+    setLostMoney(lost);
+    setDescription(
+      lost
+        ? 'Money was debited from my account under call pressure. Requesting immediate 1930 cybercrime lien and bank freeze.'
+        : 'ScamShield blocked this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
+    );
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+
+    const numAmount = Number(amount);
+    if (!txnId.trim() || !payeeUpi.trim() || !description.trim()) {
+      setErrorMsg('Please fill in all required fields.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+$/.test(payeeUpi.trim())) {
+      setErrorMsg('Enter a valid UPI ID (e.g. name@bank).');
+      return;
+    }
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+      setErrorMsg('Amount must be greater than ₹0.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       await onSubmitComplaint({
-        transaction_id: txnId,
-        payee_upi: payeeUpi,
-        amount: Number(amount) || 0,
+        transaction_id: txnId.trim(),
+        payee_upi: payeeUpi.trim(),
+        amount: numAmount,
         category,
-        description,
-        evidence_summary: 'Captured call state, typing cadence, and VPA risk signals',
+        lost_money: lostMoney,
+        description: description.trim(),
+        evidence_summary: 'Captured call state, typing cadence, and 7-signal risk profile',
       });
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleCopyDraft = (id: string, text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
   return (
     <div className="workbench-grid">
       <section className="stock">
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-          <FileWarning size={18} />
+          <FileWarning size={18} color="var(--color-paytm-navy)" />
           <h2 className="section-title" style={{ marginBottom: 0 }}>
             Report fraud to 1930
           </h2>
@@ -63,7 +109,29 @@ export function ComplaintTracker({
           Submits complaint and device context evidence to the Fraud Agent for mock 1930 cybercrime filing.
         </p>
 
-        <form className="form-grid" onSubmit={handleSubmit}>
+        <form className="form-grid" onSubmit={handleSubmit} noValidate>
+          <div className="field">
+            <span className="field__label">Did you lose money?</span>
+            <div className="groove-tabs" style={{ marginBottom: 0 }}>
+              <button
+                type="button"
+                className="groove-tabs__btn"
+                aria-pressed={!lostMoney}
+                onClick={() => handleLostMoneyChange(false)}
+              >
+                No (blocked in time)
+              </button>
+              <button
+                type="button"
+                className="groove-tabs__btn"
+                aria-pressed={lostMoney}
+                onClick={() => handleLostMoneyChange(true)}
+              >
+                Yes (money debited)
+              </button>
+            </div>
+          </div>
+
           <div className="form-row-2">
             <label className="field">
               <span className="field__label">Transaction ID</span>
@@ -104,10 +172,10 @@ export function ComplaintTracker({
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
               >
-                <option>Digital Arrest / Impersonation</option>
-                <option>QR / Collect Request Trap</option>
-                <option>KYC / Utility Disconnect</option>
-                <option>Fake Job / Investment</option>
+                <option>Digital Arrest Impersonation</option>
+                <option>OLX QR / Collect Trap</option>
+                <option>KYC Impersonation</option>
+                <option>Mule Network Payout</option>
               </select>
             </label>
           </div>
@@ -122,9 +190,15 @@ export function ComplaintTracker({
             />
           </label>
 
-          <button type="submit" className="btn btn--ink btn--full" disabled={submitting}>
+          {errorMsg && (
+            <div style={{ color: 'var(--color-error)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
+              {errorMsg}
+            </div>
+          )}
+
+          <button type="submit" className="btn btn--navy btn--full" disabled={submitting}>
             <Send size={16} />
-            {submitting ? 'Filing with Fraud Agent...' : 'File complaint & attach evidence'}
+            {submitting ? 'Filing with mock 1930 portal...' : 'File complaint & attach evidence'}
           </button>
         </form>
       </section>
@@ -132,13 +206,32 @@ export function ComplaintTracker({
       <section className="stock">
         <h2 className="section-title">After-fraud status tracker</h2>
         <p className="section-sub">
-          Live status from the Fraud Agent and mock 1930 Cybercrime Portal.
+          Simulated status from mock 1930 portal.
         </p>
 
         {complaints.length === 0 ? (
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-muted)' }}>
-            No complaints filed in this session yet. Submit the form or report a blocked transaction.
-          </p>
+          <div
+            style={{
+              padding: 'var(--space-md)',
+              borderRadius: 'var(--radius-input)',
+              backgroundColor: 'var(--color-paper)',
+              border: 'var(--rule-hair) dashed var(--color-rule-2)',
+            }}
+          >
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)', marginBottom: '10px' }}>
+              Sample 1930 filing timeline (submit a report on the left to create a live ticket)
+            </div>
+            <div className="timeline-list">
+              {SAMPLE_STEPS.map((step) => (
+                <div key={step.label} className="timeline-item">
+                  <span className="timeline-badge">{step.time}</span>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
+                    {step.label}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         ) : (
           <div style={{ display: 'grid', gap: 'var(--space-md)' }}>
             {complaints.map((c) => (
@@ -161,17 +254,19 @@ export function ComplaintTracker({
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>
+                    <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--color-paytm-navy)' }}>
                       {c.portal_ref_1930}
                     </div>
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
                       {c.payee_upi} · ₹{c.amount.toLocaleString('en-IN')} · {c.category}
                     </div>
                   </div>
-                  <span className="timeline-badge timeline-badge--done">{c.status}</span>
+                  <span className="timeline-badge timeline-badge--done">
+                    {c.lost_money ? 'Lien requested' : 'Prevented'}
+                  </span>
                 </div>
 
-                <div className="timeline-list">
+                <div className="timeline-list" style={{ marginBottom: 'var(--space-sm)' }}>
                   {c.steps.map((step) => (
                     <div key={step.label} className="timeline-item">
                       <span
@@ -189,6 +284,42 @@ export function ComplaintTracker({
                       </div>
                     </div>
                   ))}
+                </div>
+
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-input)',
+                    backgroundColor: 'var(--color-cotton)',
+                    border: 'var(--rule-hair) solid var(--color-rule)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)' }}>
+                      AI-drafted 1930 complaint
+                    </span>
+                    <button
+                      type="button"
+                      className="lang-btn"
+                      onClick={() => handleCopyDraft(c.complaint_id, c.ai_draft)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      {copiedId === c.complaint_id ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedId === c.complaint_id ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <pre
+                    style={{
+                      margin: 0,
+                      whiteSpace: 'pre-wrap',
+                      fontFamily: 'var(--font-body)',
+                      fontSize: 'var(--text-xs)',
+                      color: 'var(--color-ink-2)',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    {c.ai_draft}
+                  </pre>
                 </div>
               </div>
             ))}

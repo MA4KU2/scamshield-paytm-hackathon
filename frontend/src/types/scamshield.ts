@@ -4,7 +4,7 @@ export type CallState = 'idle' | 'unknown_call' | 'screen_share';
 
 export type DecisionBand = 'pass' | 'warn' | 'block';
 
-export type VoiceLang = 'hi' | 'mr' | 'en';
+export type VoiceLang = 'en' | 'hi' | 'mr';
 
 export interface PaymentContext {
   call_state: CallState;
@@ -27,18 +27,22 @@ export interface SignalDetail {
   key: string;
   score: number;
   detail: string;
+  minor?: boolean;
 }
 
 export interface PaymentCheckResponse {
   transaction_id: string;
   risk_score: number;
   decision: DecisionBand;
+  scam_type: string;
+  confidence: number;
+  top_reasons: string[];
   warning_text: Record<VoiceLang, string>;
   signals: SignalDetail[];
   audio_url?: string;
   audio_base64?: string;
   cooloff_seconds: number;
-  source: 'fastapi' | 'simulator';
+  source: 'fastapi' | 'mock';
 }
 
 export interface DemoScenario {
@@ -55,24 +59,27 @@ export interface DemoScenario {
   typing_speed_ms: number;
 }
 
-export interface FraudComplaintRequest {
+export interface ComplaintRequest {
   transaction_id: string;
   payee_upi: string;
   amount: number;
   category: string;
+  lost_money: boolean;
   description: string;
   evidence_summary: string;
 }
 
-export interface FraudComplaintRecord {
+export interface ComplaintRecord {
   complaint_id: string;
   portal_ref_1930: string;
   transaction_id: string;
   payee_upi: string;
   amount: number;
   category: string;
-  status: 'filed_1930' | 'lien_requested' | 'under_review';
+  lost_money: boolean;
+  status: string;
   filed_at: string;
+  ai_draft: string;
   steps: { label: string; time: string; done: boolean }[];
 }
 
@@ -84,15 +91,17 @@ export interface DecisionLogItem {
   risk_score: number;
   decision: DecisionBand;
   mode: PaymentMode;
+  why_flagged: string;
+  scam_type: string;
 }
 
 export interface MetricsResponse {
-  total_checked: number;
-  flagged_count: number;
-  blocked_count: number;
-  flag_rate_pct: number;
-  fraud_per_10k: number;
+  dataset_label: string;
+  false_positive_rate_pct: number;
+  scam_catch_rate_pct: number;
+  with_shield_per_1k: number;
+  without_shield_per_1k: number;
+  scams_caught: number;
   amount_protected_inr: number;
-  avg_risk_score: number;
   recent_decisions: DecisionLogItem[];
 }

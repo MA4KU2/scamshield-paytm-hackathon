@@ -8,9 +8,12 @@ import {
   FileWarning,
   PhoneOff,
   QrCode,
+  RotateCcw,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Store,
+  XCircle,
 } from 'lucide-react';
 import { ComplaintTracker } from './components/ComplaintTracker';
 import { MetricsDashboard } from './components/MetricsDashboard';
@@ -18,58 +21,23 @@ import { ScamShieldModal } from './components/ScamShieldModal';
 import {
   checkPayment,
   DEMO_SCENARIOS,
-  fetchMetrics,
-  reportFraud,
-} from './lib/scamshieldApi';
+  getMetrics,
+  INITIAL_METRICS,
+  submitComplaint,
+} from './lib/api.js';
 import type {
   CallState,
+  ComplaintRecord,
+  ComplaintRequest,
+  DecisionLogItem,
   DemoScenario,
-  FraudComplaintRecord,
   MetricsResponse,
   PaymentCheckResponse,
   PaymentMode,
+  VoiceLang,
 } from './types/scamshield';
 
 type ActiveTab = 'pay' | 'complaints' | 'metrics';
-
-const INITIAL_METRICS: MetricsResponse = {
-  total_checked: 42,
-  flagged_count: 9,
-  blocked_count: 5,
-  flag_rate_pct: 21.4,
-  fraud_per_10k: 3.2,
-  amount_protected_inr: 186500,
-  avg_risk_score: 34,
-  recent_decisions: [
-    {
-      transaction_id: 'TXN-884120',
-      timestamp: '16:40',
-      payee_upi: 'cbi.verify.dept@okaxis',
-      amount: 48500,
-      risk_score: 91,
-      decision: 'block',
-      mode: 'send',
-    },
-    {
-      transaction_id: 'TXN-884095',
-      timestamp: '16:32',
-      payee_upi: 'fastag.kyc.help@paytm',
-      amount: 4999,
-      risk_score: 58,
-      decision: 'warn',
-      mode: 'send',
-    },
-    {
-      transaction_id: 'TXN-884041',
-      timestamp: '16:18',
-      payee_upi: 'sharma.kirana@paytm',
-      amount: 185,
-      risk_score: 12,
-      decision: 'pass',
-      mode: 'send',
-    },
-  ],
-};
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
@@ -86,7 +54,15 @@ function getDemoIcon(id: string) {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('pay');
-  const [useLiveBackend, setUseLiveBackend] = useState(false);
+  const [lang, setLang] = useState<VoiceLang>('en');
+  const [isMuted, setIsMuted] = useState(false);
+
+  // First-launch DPDP consent state
+  const [consentDecision, setConsentDecision] = useState<'pending' | 'allowed' | 'declined'>(() => {
+    const saved = sessionStorage.getItem('scamshield_dpdp_consent');
+    if (saved === 'allowed' || saved === 'declined') return saved;
+    return 'pending';
+  });
 
   // Payment UI state
   const [mode, setMode] = useState<PaymentMode>('send');
@@ -99,18 +75,32 @@ export function App() {
   // Context collector state
   const [callState, setCallState] = useState<CallState>('idle');
   const [hourOfDay, setHourOfDay] = useState<number>(new Date().getHours());
-  const [typingSpeedMs, setTypingSpeedMs] = useState<number>(240);
+  const [typingSpeedMs, setTypingSpeedMs] = useState<number>(260);
   const lastKeyTimeRef = useRef<number | null>(null);
 
   // Evaluation & modal state
   const [isChecking, setIsChecking] = useState(false);
   const [lastResult, setLastResult] = useState<PaymentCheckResponse | null>(null);
   const [showModal, setShowModal] = useState(false);
-  const [passBanner, setPassBanner] = useState<string | null>(null);
+  const [endBanner, setEndBanner] = useState<{
+    type: 'pass' | 'cancelled';
+    text: string;
+  } | null>(null);
+
+  // PWA install prompt (shown only if browser supports native install)
   const [installPrompt, setInstallPrompt] = useState<
     (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null
   >(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+
+  // Complaints & Metrics state
+  const [complaints, setComplaints] = useState<ComplaintRecord[]>([]);
+  const [complaintPrefill, setComplaintPrefill] = useState<{
+    transaction_id: string;
+    payee_upi: string;
+    amount: number;
+    category?: string;
+  } | null>(null);
+  const [metrics, setMetrics] = useState<MetricsResponse>(INITIAL_METRICS as MetricsResponse);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -119,15 +109,9 @@ export function App() {
         e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
       );
     };
-    const onAppInstalled = () => {
-      setIsInstalled(true);
-      setInstallPrompt(null);
-    };
+    const onAppInstalled = () => setInstallPrompt(null);
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
-    if (window.matchMedia('(display-mode: standalone)').matches) {
-      setIsInstalled(true);
-    }
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
@@ -135,47 +119,55 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    checkPayment(
-      {
-        mode: 'send',
-        payee_upi: 'sharma.kirana@paytm',
-        payee_name: 'Sharma General Store',
-        amount: 185,
-        note: 'Milk and groceries',
-        context: {
-          call_state: 'idle',
-          timestamp: new Date().toISOString(),
-          hour_of_day: new Date().getHours(),
-          typing_speed_ms: 240,
-        },
+    checkPayment({
+      mode: 'send',
+      payee_upi: 'sharma.kirana@paytm',
+      payee_name: 'Sharma General Store',
+      amount: 185,
+      note: 'Milk and groceries',
+      context: {
+        call_state: 'idle',
+        timestamp: new Date().toISOString(),
+        hour_of_day: 17,
+        typing_speed_ms: 260,
       },
-      false
-    ).then((res) => setLastResult(res));
+    }).then((res) => setLastResult(res as PaymentCheckResponse));
   }, []);
 
-  const handleInstallApp = async () => {
-    if (installPrompt) {
-      await installPrompt.prompt();
-      const choice = await installPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setIsInstalled(true);
+  const speakWarning = useCallback(
+    (res: PaymentCheckResponse, targetLang: VoiceLang) => {
+      if (isMuted) return;
+      if (res.audio_url || res.audio_base64) {
+        const src = res.audio_url || `data:audio/mp3;base64,${res.audio_base64}`;
+        const audio = new Audio(src);
+        audio.play().catch(() => {});
+        return;
       }
-      setInstallPrompt(null);
-    } else {
-      alert(
-        'To install on your phone:\n• Android Chrome: tap menu (⋮) → "Install app"\n• iPhone Safari: tap Share (↑) → "Add to Home Screen"'
-      );
-    }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(res.warning_text[targetLang]);
+        utter.lang = targetLang === 'hi' ? 'hi-IN' : targetLang === 'mr' ? 'mr-IN' : 'en-IN';
+        utter.rate = 0.95;
+        window.speechSynthesis.speak(utter);
+      }
+    },
+    [isMuted]
+  );
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
   };
 
-  // Complaints & Metrics state
-  const [complaints, setComplaints] = useState<FraudComplaintRecord[]>([]);
-  const [complaintPrefill, setComplaintPrefill] = useState<{
-    transaction_id: string;
-    payee_upi: string;
-    amount: number;
-  } | null>(null);
-  const [metrics, setMetrics] = useState<MetricsResponse>(INITIAL_METRICS);
+  const handleConsent = (choice: 'allowed' | 'declined') => {
+    sessionStorage.setItem('scamshield_dpdp_consent', choice);
+    setConsentDecision(choice);
+    if (choice === 'declined') {
+      setCallState('idle');
+    }
+  };
 
   const trackKeystroke = useCallback(() => {
     const now = performance.now();
@@ -198,133 +190,188 @@ export function App() {
     setCallState(scenario.call_state);
     setHourOfDay(scenario.hour_of_day);
     setTypingSpeedMs(scenario.typing_speed_ms);
-    setPassBanner(null);
+    setEndBanner(null);
 
-    checkPayment(
-      {
-        mode: scenario.mode,
-        payee_upi: scenario.payee_upi,
-        payee_name: scenario.payee_name,
-        amount: scenario.amount,
-        note: scenario.note,
-        context: {
-          call_state: scenario.call_state,
-          timestamp: new Date().toISOString(),
-          hour_of_day: scenario.hour_of_day,
-          typing_speed_ms: scenario.typing_speed_ms,
-        },
+    checkPayment({
+      mode: scenario.mode,
+      payee_upi: scenario.payee_upi,
+      payee_name: scenario.payee_name,
+      amount: scenario.amount,
+      note: scenario.note,
+      context: {
+        call_state: scenario.call_state,
+        timestamp: new Date().toISOString(),
+        hour_of_day: scenario.hour_of_day,
+        typing_speed_ms: scenario.typing_speed_ms,
       },
-      useLiveBackend
-    ).then((res) => setLastResult(res));
+    }).then((res) => setLastResult(res as PaymentCheckResponse));
+  };
+
+  const logDecision = (res: PaymentCheckResponse, numericAmount: number, decisionOverride?: 'block' | 'warn' | 'pass') => {
+    const finalDecision = decisionOverride ?? res.decision;
+    const timeStr = new Date().toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    setMetrics((prev) => {
+      const isScam = finalDecision !== 'pass';
+      return {
+        ...prev,
+        scams_caught: prev.scams_caught + (isScam ? 1 : 0),
+        amount_protected_inr: prev.amount_protected_inr + (isScam ? numericAmount : 0),
+        recent_decisions: [
+          {
+            transaction_id: res.transaction_id,
+            timestamp: timeStr,
+            payee_upi: payeeUpi,
+            amount: numericAmount,
+            risk_score: res.risk_score,
+            decision: finalDecision,
+            mode,
+            why_flagged: res.top_reasons[0] || res.scam_type,
+            scam_type: res.scam_type,
+          },
+          ...prev.recent_decisions.slice(0, 11),
+        ],
+      };
+    });
   };
 
   const handleCheckPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsChecking(true);
-    setPassBanner(null);
+    setEndBanner(null);
 
     const numericAmount = Number(amount) || 0;
     try {
-      const res = await checkPayment(
-        {
-          mode,
-          payee_upi: payeeUpi,
-          payee_name: payeeName,
-          amount: numericAmount,
-          note,
-          context: {
-            call_state: callState,
-            timestamp: new Date().toISOString(),
-            hour_of_day: hourOfDay,
-            typing_speed_ms: typingSpeedMs,
-          },
+      const res = (await checkPayment({
+        mode,
+        payee_upi: payeeUpi,
+        payee_name: payeeName,
+        amount: numericAmount,
+        note,
+        context: {
+          call_state: consentDecision === 'declined' ? 'idle' : callState,
+          timestamp: new Date().toISOString(),
+          hour_of_day: hourOfDay,
+          typing_speed_ms: typingSpeedMs,
         },
-        useLiveBackend
-      );
+      })) as PaymentCheckResponse;
 
       setLastResult(res);
 
-      const timeStr = new Date().toLocaleTimeString('en-IN', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-      setMetrics((prev) => {
-        const total = prev.total_checked + 1;
-        const flagged = prev.flagged_count + (res.decision !== 'pass' ? 1 : 0);
-        const blocked = prev.blocked_count + (res.decision === 'block' ? 1 : 0);
-        const saved =
-          prev.amount_protected_inr + (res.decision !== 'pass' ? numericAmount : 0);
-        return {
-          total_checked: total,
-          flagged_count: flagged,
-          blocked_count: blocked,
-          flag_rate_pct: (flagged / total) * 100,
-          fraud_per_10k:
-            res.decision === 'block'
-              ? Math.max(1.2, prev.fraud_per_10k - 0.1)
-              : prev.fraud_per_10k,
-          amount_protected_inr: saved,
-          avg_risk_score:
-            (prev.avg_risk_score * prev.total_checked + res.risk_score) / total,
-          recent_decisions: [
-            {
-              transaction_id: res.transaction_id,
-              timestamp: timeStr,
-              payee_upi: payeeUpi,
-              amount: numericAmount,
-              risk_score: res.risk_score,
-              decision: res.decision,
-              mode,
-            },
-            ...prev.recent_decisions.slice(0, 9),
-          ],
-        };
-      });
-
       if (res.decision === 'warn' || res.decision === 'block') {
+        // Trigger voice warning on the user's tap gesture
+        speakWarning(res, lang);
         setShowModal(true);
       } else {
-        setPassBanner(
-          `Payment of ₹${numericAmount.toLocaleString('en-IN')} to ${payeeName} cleared (${res.risk_score}/100).`
-        );
+        logDecision(res, numericAmount);
+        setEndBanner({
+          type: 'pass',
+          text: `Payment verified safe — ₹${numericAmount.toLocaleString('en-IN')} to ${payeeName} cleared (${res.risk_score}/100).`,
+        });
       }
     } finally {
       setIsChecking(false);
     }
   };
 
-  const handleReportFromModal = () => {
+  const handleCancelModal = () => {
     setShowModal(false);
+    window.speechSynthesis?.cancel();
     if (lastResult) {
+      logDecision(lastResult, Number(amount) || 0, 'block');
+      setEndBanner({
+        type: 'cancelled',
+        text: `Payment cancelled — stayed safe. Logged as blocked (${lastResult.risk_score}/100).`,
+      });
+    }
+  };
+
+  const handleProceedAnyway = () => {
+    setShowModal(false);
+    window.speechSynthesis?.cancel();
+    if (lastResult) {
+      logDecision(lastResult, Number(amount) || 0);
+    }
+    setEndBanner({
+      type: 'pass',
+      text: `Proceeded after 30s cool-off for ₹${(Number(amount) || 0).toLocaleString('en-IN')} to ${payeeName}.`,
+    });
+  };
+
+  const handleReportFraud = (prefill?: {
+    transaction_id: string;
+    payee_upi: string;
+    amount: number;
+    category?: string;
+  }) => {
+    setShowModal(false);
+    window.speechSynthesis?.cancel();
+    if (prefill) {
+      setComplaintPrefill(prefill);
+    } else if (lastResult) {
       setComplaintPrefill({
         transaction_id: lastResult.transaction_id,
         payee_upi: payeeUpi,
         amount: Number(amount) || 0,
+        category: lastResult.scam_type,
       });
     }
     setActiveTab('complaints');
   };
 
-  const handleSubmitComplaint = async (payload: {
-    transaction_id: string;
-    payee_upi: string;
-    amount: number;
-    category: string;
-    description: string;
-    evidence_summary: string;
-  }) => {
-    const record = await reportFraud(payload, useLiveBackend);
+  const handleSubmitComplaint = async (payload: ComplaintRequest) => {
+    const record = (await submitComplaint(payload)) as ComplaintRecord;
     setComplaints((prev) => [record, ...prev]);
   };
 
   const handleRefreshMetrics = async () => {
-    const updated = await fetchMetrics(useLiveBackend, metrics);
+    const updated = (await getMetrics(metrics)) as MetricsResponse;
     setMetrics(updated);
+  };
+
+  const handleResetAll = () => {
+    sessionStorage.removeItem('scamshield_dpdp_consent');
+    setConsentDecision('pending');
+    setMetrics(INITIAL_METRICS as MetricsResponse);
+    setComplaints([]);
+    setEndBanner(null);
+    applyDemo(DEMO_SCENARIOS[3] as DemoScenario);
   };
 
   return (
     <div className="desk-shell">
-      {/* Paytm.com style crisp white sticky topbar */}
+      {/* DPDP Act First-Launch Consent Modal */}
+      {consentDecision === 'pending' && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="dpdp-title">
+          <div className="modal-sheet" style={{ maxWidth: '460px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+              <Shield size={22} color="var(--color-paytm-navy)" />
+              <h2 id="dpdp-title" style={{ fontSize: 'var(--text-xl)', color: 'var(--color-paytm-navy)' }}>
+                Allow call-state and device signals?
+              </h2>
+            </div>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)', marginBottom: '12px' }}>
+              ScamShield checks active call state, time of day, and entry cadence locally before you pay to stop social-engineering scams.
+            </p>
+            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)', marginBottom: '18px' }}>
+              DPDP Act notice: Signals are processed only with your consent for fraud prevention and are never sold or shared with third parties.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn btn--navy" onClick={() => handleConsent('allowed')}>
+                Allow signals
+              </button>
+              <button type="button" className="btn btn--card" onClick={() => handleConsent('declined')}>
+                Not now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Paytm.com Crisp White Sticky Topbar */}
       <header className="topbar">
         <div className="container topbar__inner">
           <a
@@ -370,23 +417,37 @@ export function App() {
           </nav>
 
           <div className="mode-toggle">
-            {!isInstalled && (
+            <div className="lang-pills" role="group" aria-label="Warning language">
+              {(['en', 'hi', 'mr'] as VoiceLang[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className="lang-btn"
+                  aria-pressed={lang === code}
+                  onClick={() => setLang(code)}
+                >
+                  {code === 'en' ? 'EN' : code === 'hi' ? 'हिंदी' : 'मराठी'}
+                </button>
+              ))}
+            </div>
+            {installPrompt && (
               <button
                 type="button"
                 className="mode-toggle__btn mode-toggle__btn--primary"
                 onClick={handleInstallApp}
               >
                 <Download size={14} />
-                Install App
+                Install
               </button>
             )}
             <button
               type="button"
               className="mode-toggle__btn"
-              onClick={() => setUseLiveBackend((v) => !v)}
-              title="Switch between Demo Simulator and teammates' FastAPI backend at localhost:8000"
+              onClick={handleResetAll}
+              title="Reset logs, consent, and scenarios for a fresh demo"
             >
-              {useLiveBackend ? 'FastAPI :8000' : 'Demo Mode'}
+              <RotateCcw size={13} />
+              Reset
             </button>
           </div>
         </div>
@@ -404,7 +465,7 @@ export function App() {
                 </div>
                 <h1>Stop UPI scams before money leaves your account.</h1>
                 <p>
-                  Detects active scam calls, screen-sharing, and mule VPAs in milliseconds—then pauses risky transfers with a cool-off timer and Hindi or Marathi voice warnings.
+                  Detects active scam calls, screen-sharing, and mule VPAs in milliseconds—then pauses risky transfers with a 30s cool-off timer and Hindi or Marathi voice warnings.
                 </p>
                 <div className="paytm-hero__actions">
                   <a href="#workbench" className="btn btn--navy" style={{ textDecoration: 'none' }}>
@@ -425,7 +486,7 @@ export function App() {
               <div className="paytm-hero__stats">
                 <div className="hero-stat-card">
                   <div className="hero-stat-card__num">7 Signals</div>
-                  <div className="hero-stat-card__label">Call, speed, time &amp; mule graph</div>
+                  <div className="hero-stat-card__label">Call, amount, time &amp; mule graph</div>
                 </div>
                 <div className="hero-stat-card">
                   <div className="hero-stat-card__num">&gt;70 Block</div>
@@ -451,7 +512,7 @@ export function App() {
                 <span className="cyan-band__sub">Demo controller: 3 scams + 1 normal payment</span>
               </div>
               <div className="demo-grid">
-                {DEMO_SCENARIOS.map((sc) => (
+                {(DEMO_SCENARIOS as DemoScenario[]).map((sc) => (
                   <button
                     key={sc.id}
                     type="button"
@@ -552,7 +613,9 @@ export function App() {
 
                 <div className="form-row-2">
                   <label className="field">
-                    <span className="field__label">Payee UPI ID</span>
+                    <span className="field__label">
+                      {mode === 'collect' ? 'Requester UPI ID' : 'Payee UPI ID'}
+                    </span>
                     <input
                       className="field__input field__input--mono"
                       value={payeeUpi}
@@ -565,7 +628,9 @@ export function App() {
                   </label>
 
                   <label className="field">
-                    <span className="field__label">Payee name</span>
+                    <span className="field__label">
+                      {mode === 'collect' ? 'Requester name' : 'Payee name'}
+                    </span>
                     <input
                       className="field__input"
                       value={payeeName}
@@ -593,16 +658,21 @@ export function App() {
                 <div className="context-bar" aria-label="Live context collector telemetry">
                   <div className="context-stat">
                     <span className="context-stat__label">Call state</span>
-                    <span className="context-stat__val">{callState}</span>
+                    <span className="context-stat__val">
+                      {consentDecision === 'declined' ? 'disabled (opt-out)' : callState}
+                    </span>
                   </div>
                   <div className="context-stat">
                     <span className="context-stat__label">Local hour</span>
                     <span className="context-stat__val">{hourOfDay}:00</span>
                   </div>
                   <div className="context-stat">
-                    <span className="context-stat__label">Entry cadence</span>
+                    <span className="context-stat__label">Keystroke (minor signal)</span>
                     <span className="context-stat__val">{typingSpeedMs} ms/key</span>
                   </div>
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
+                  Simulated signal. Production uses opt-in OS signals.
                 </div>
 
                 <button type="submit" className="btn btn--navy btn--full" disabled={isChecking}>
@@ -615,34 +685,54 @@ export function App() {
                 </button>
               </form>
 
-              {passBanner && (
+              {endBanner && (
                 <div
                   style={{
                     marginTop: 'var(--space-md)',
                     padding: 'var(--space-sm) var(--space-md)',
                     borderRadius: 'var(--radius-input)',
-                    border: 'var(--rule-hair) solid var(--color-success)',
-                    backgroundColor: 'color-mix(in srgb, var(--color-success) 8%, transparent)',
-                    color: 'var(--color-success)',
+                    border: `1px solid ${
+                      endBanner.type === 'pass' ? 'var(--color-success)' : 'var(--color-error)'
+                    }`,
+                    backgroundColor:
+                      endBanner.type === 'pass'
+                        ? 'color-mix(in srgb, var(--color-success) 8%, transparent)'
+                        : 'color-mix(in srgb, var(--color-error) 8%, transparent)',
+                    color: endBanner.type === 'pass' ? 'var(--color-success)' : 'var(--color-error)',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     gap: '8px',
+                    flexWrap: 'wrap',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 500,
+                    fontWeight: 600,
                   }}
                 >
-                  <CheckCircle2 size={16} />
-                  <span>{passBanner}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    {endBanner.type === 'pass' ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
+                    <span>{endBanner.text}</span>
+                  </div>
+                  {endBanner.type === 'cancelled' && (
+                    <button
+                      type="button"
+                      className="lang-btn"
+                      onClick={() => handleReportFraud()}
+                    >
+                      Report this fraud
+                    </button>
+                  )}
                 </div>
               )}
             </section>
 
-            {/* Right: Deep Navy Risk Score + 7 Signals */}
+            {/* Right: Deep Navy Risk Score + Scam Type + Warning + 7 Signals */}
             <section className="stock">
               <div className="score-header">
                 <div>
-                  <div style={{ fontSize: 'var(--text-xs)', opacity: 0.8, marginBottom: '4px' }}>
-                    Risk score (0–100)
+                  <div style={{ fontSize: 'var(--text-xs)', opacity: 0.85, marginBottom: '4px' }}>
+                    {lastResult
+                      ? `${lastResult.scam_type}, ${lastResult.confidence}%`
+                      : 'Risk score (0–100)'}
                   </div>
                   <div className="score-figure">
                     {lastResult ? lastResult.risk_score : '--'}
@@ -662,11 +752,40 @@ export function App() {
                   ) : (
                     <span className="score-band">READY</span>
                   )}
-                  <div style={{ fontSize: 'var(--text-xs)', opacity: 0.78, marginTop: '6px' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', opacity: 0.82, marginTop: '6px' }}>
                     &gt;70 block · 40–70 warn · &lt;40 pass
                   </div>
                 </div>
               </div>
+
+              {lastResult && (
+                <>
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-input)',
+                      backgroundColor: 'var(--color-paytm-cyan-soft)',
+                      color: 'var(--color-paytm-navy)',
+                      fontSize: 'var(--text-xs)',
+                      fontWeight: 600,
+                      marginBottom: 'var(--space-sm)',
+                    }}
+                  >
+                    {lastResult.warning_text[lang]}
+                  </div>
+
+                  <div
+                    style={{
+                      fontSize: 'var(--text-xs)',
+                      color: 'var(--color-ink-2)',
+                      marginBottom: 'var(--space-md)',
+                    }}
+                  >
+                    <strong style={{ color: 'var(--color-paytm-navy)' }}>Top reasons:</strong>{' '}
+                    {lastResult.top_reasons.join(' · ')}
+                  </div>
+                </>
+              )}
 
               <div>
                 <h3 className="section-title" style={{ fontSize: 'var(--text-md)' }}>
@@ -718,7 +837,19 @@ export function App() {
         )}
 
         {activeTab === 'metrics' && (
-          <MetricsDashboard metrics={metrics} onRefresh={handleRefreshMetrics} />
+          <MetricsDashboard
+            metrics={metrics}
+            onRefresh={handleRefreshMetrics}
+            onReset={handleResetAll}
+            onReportRow={(row: DecisionLogItem) =>
+              handleReportFraud({
+                transaction_id: row.transaction_id,
+                payee_upi: row.payee_upi,
+                amount: row.amount,
+                category: row.scam_type,
+              })
+            }
+          />
         )}
       </main>
 
@@ -755,8 +886,8 @@ export function App() {
 
       <footer className="footer-mast">
         <div className="container footer-mast__inner">
-          <span>Paytm ScamShield PWA · React + FastAPI architecture</span>
-          <span>Endpoints: POST /check-payment · POST /report-fraud · GET /metrics</span>
+          <span>Concept prototype, not affiliated with Paytm.</span>
+          <span>Endpoints: POST /check-payment · POST /complaint · GET /metrics</span>
         </div>
       </footer>
 
@@ -766,14 +897,21 @@ export function App() {
           payeeName={payeeName}
           payeeUpi={payeeUpi}
           amount={Number(amount) || 0}
-          onCancel={() => setShowModal(false)}
-          onProceedAnyway={() => {
-            setShowModal(false);
-            setPassBanner(
-              `Proceeded after cool-off for ₹${(Number(amount) || 0).toLocaleString('en-IN')} to ${payeeName}.`
-            );
+          lang={lang}
+          onLangChange={(nextLang) => {
+            setLang(nextLang);
+            speakWarning(lastResult, nextLang);
           }}
-          onReportFraud={handleReportFromModal}
+          isMuted={isMuted}
+          onToggleMute={() => {
+            const nextMuted = !isMuted;
+            setIsMuted(nextMuted);
+            if (nextMuted) window.speechSynthesis?.cancel();
+          }}
+          onReplayVoice={(targetLang) => speakWarning(lastResult, targetLang)}
+          onCancel={handleCancelModal}
+          onProceedAnyway={handleProceedAnyway}
+          onReportFraud={() => handleReportFraud()}
         />
       )}
     </div>
