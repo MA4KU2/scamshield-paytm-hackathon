@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, ShieldCheck } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Download,
+  FileWarning,
+  PhoneOff,
+  QrCode,
+  ShieldAlert,
+  ShieldCheck,
+  Store,
+} from 'lucide-react';
 import { ComplaintTracker } from './components/ComplaintTracker';
 import { MetricsDashboard } from './components/MetricsDashboard';
 import { ScamShieldModal } from './components/ScamShieldModal';
@@ -59,6 +71,19 @@ const INITIAL_METRICS: MetricsResponse = {
   ],
 };
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase() || 'UP';
+}
+
+function getDemoIcon(id: string) {
+  if (id === 'scam-digital-arrest') return <PhoneOff size={18} />;
+  if (id === 'scam-olx-collect') return <QrCode size={18} />;
+  if (id === 'scam-kyc-warn') return <AlertTriangle size={18} />;
+  return <Store size={18} />;
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('pay');
   const [useLiveBackend, setUseLiveBackend] = useState(false);
@@ -82,13 +107,17 @@ export function App() {
   const [lastResult, setLastResult] = useState<PaymentCheckResponse | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [passBanner, setPassBanner] = useState<string | null>(null);
-  const [installPrompt, setInstallPrompt] = useState<Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<
+    (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null
+  >(null);
   const [isInstalled, setIsInstalled] = useState(false);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
-      setInstallPrompt(e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
+      setInstallPrompt(
+        e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
+      );
     };
     const onAppInstalled = () => {
       setIsInstalled(true);
@@ -133,7 +162,9 @@ export function App() {
       }
       setInstallPrompt(null);
     } else {
-      alert('To install ScamShield on your phone:\n• Android Chrome: tap menu (⋮) → "Install app" or "Add to Home screen"\n• iPhone Safari: tap Share (↑) → "Add to Home Screen"');
+      alert(
+        'To install on your phone:\n• Android Chrome: tap menu (⋮) → "Install app"\n• iPhone Safari: tap Share (↑) → "Add to Home Screen"'
+      );
     }
   };
 
@@ -168,6 +199,23 @@ export function App() {
     setHourOfDay(scenario.hour_of_day);
     setTypingSpeedMs(scenario.typing_speed_ms);
     setPassBanner(null);
+
+    checkPayment(
+      {
+        mode: scenario.mode,
+        payee_upi: scenario.payee_upi,
+        payee_name: scenario.payee_name,
+        amount: scenario.amount,
+        note: scenario.note,
+        context: {
+          call_state: scenario.call_state,
+          timestamp: new Date().toISOString(),
+          hour_of_day: scenario.hour_of_day,
+          typing_speed_ms: scenario.typing_speed_ms,
+        },
+      },
+      useLiveBackend
+    ).then((res) => setLastResult(res));
   };
 
   const handleCheckPayment = async (e: React.FormEvent) => {
@@ -196,7 +244,6 @@ export function App() {
 
       setLastResult(res);
 
-      // Log into local metrics view
       const timeStr = new Date().toLocaleTimeString('en-IN', {
         hour: '2-digit',
         minute: '2-digit',
@@ -212,7 +259,10 @@ export function App() {
           flagged_count: flagged,
           blocked_count: blocked,
           flag_rate_pct: (flagged / total) * 100,
-          fraud_per_10k: res.decision === 'block' ? Math.max(1.2, prev.fraud_per_10k - 0.1) : prev.fraud_per_10k,
+          fraud_per_10k:
+            res.decision === 'block'
+              ? Math.max(1.2, prev.fraud_per_10k - 0.1)
+              : prev.fraud_per_10k,
           amount_protected_inr: saved,
           avg_risk_score:
             (prev.avg_risk_score * prev.total_checked + res.risk_score) / total,
@@ -274,10 +324,19 @@ export function App() {
 
   return (
     <div className="desk-shell">
+      {/* Paytm.com style crisp white sticky topbar */}
       <header className="topbar">
         <div className="container topbar__inner">
-          <a href="#top" className="brand" onClick={(e) => { e.preventDefault(); setActiveTab('pay'); }} aria-label="Paytm">
-            <span className="brand__wordmark" style={{ fontSize: '1.5rem', fontWeight: 800, letterSpacing: '-0.04em' }}>
+          <a
+            href="#top"
+            className="brand"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab('pay');
+            }}
+            aria-label="Paytm"
+          >
+            <span className="brand__wordmark">
               <span className="brand__pay">pay</span>
               <span className="brand__tm">tm</span>
             </span>
@@ -298,7 +357,7 @@ export function App() {
               aria-selected={activeTab === 'complaints'}
               onClick={() => setActiveTab('complaints')}
             >
-              Complaint Tracker
+              1930 Tracker
             </button>
             <button
               type="button"
@@ -306,7 +365,7 @@ export function App() {
               aria-selected={activeTab === 'metrics'}
               onClick={() => setActiveTab('metrics')}
             >
-              Metrics
+              Live Metrics
             </button>
           </nav>
 
@@ -314,11 +373,10 @@ export function App() {
             {!isInstalled && (
               <button
                 type="button"
-                className="mode-toggle__btn"
+                className="mode-toggle__btn mode-toggle__btn--primary"
                 onClick={handleInstallApp}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
-                <Download size={13} />
+                <Download size={14} />
                 Install App
               </button>
             )}
@@ -326,233 +384,329 @@ export function App() {
               type="button"
               className="mode-toggle__btn"
               onClick={() => setUseLiveBackend((v) => !v)}
-              title="Switch between local demo simulator and teammates' FastAPI backend at localhost:8000"
+              title="Switch between Demo Simulator and teammates' FastAPI backend at localhost:8000"
             >
-              {useLiveBackend ? 'FastAPI (:8000)' : 'Demo Simulator'}
+              {useLiveBackend ? 'FastAPI :8000' : 'Demo Mode'}
             </button>
           </div>
         </div>
       </header>
 
-      <main className="main-stage container" id="top">
-        {activeTab === 'pay' && (
-          <>
-            <div className="hero-head">
-              <h1>Check every UPI payment before money leaves your account.</h1>
-              <p>
-                Collects call state, time, and typing cadence; scores 7 fraud signals; and pauses risky transfers with Hindi or Marathi voice warnings.
-              </p>
+      {activeTab === 'pay' && (
+        <>
+          {/* Paytm-style Hero Banner */}
+          <section className="paytm-hero" id="top">
+            <div className="container paytm-hero__grid">
+              <div>
+                <div className="paytm-hero__tag">
+                  <ShieldCheck size={15} color="var(--color-paytm-cyan)" />
+                  <span>Real-time UPI Fraud Shield · 7-Signal Risk Engine</span>
+                </div>
+                <h1>Stop UPI scams before money leaves your account.</h1>
+                <p>
+                  Detects active scam calls, screen-sharing, and mule VPAs in milliseconds—then pauses risky transfers with a cool-off timer and Hindi or Marathi voice warnings.
+                </p>
+                <div className="paytm-hero__actions">
+                  <a href="#workbench" className="btn btn--navy" style={{ textDecoration: 'none' }}>
+                    <ShieldCheck size={17} />
+                    Test a payment
+                  </a>
+                  <button
+                    type="button"
+                    className="btn btn--card"
+                    onClick={() => setActiveTab('complaints')}
+                  >
+                    <FileWarning size={17} />
+                    File 1930 report
+                  </button>
+                </div>
+              </div>
+
+              <div className="paytm-hero__stats">
+                <div className="hero-stat-card">
+                  <div className="hero-stat-card__num">7 Signals</div>
+                  <div className="hero-stat-card__label">Call, speed, time &amp; mule graph</div>
+                </div>
+                <div className="hero-stat-card">
+                  <div className="hero-stat-card__num">&gt;70 Block</div>
+                  <div className="hero-stat-card__label">40–70 Warn · &lt;40 Pass</div>
+                </div>
+                <div className="hero-stat-card">
+                  <div className="hero-stat-card__num">HI / MR</div>
+                  <div className="hero-stat-card__label">Local-language voice alerts</div>
+                </div>
+                <div className="hero-stat-card">
+                  <div className="hero-stat-card__num">1930</div>
+                  <div className="hero-stat-card__label">One-tap cybercrime filing</div>
+                </div>
+              </div>
             </div>
+          </section>
 
-            <div className="workbench-grid">
-              {/* Left: Payment UI + Demo Controller + Context Collector */}
-              <section className="stock">
-                <div className="demo-strip">
-                  <div className="demo-strip__label">
-                    Demo controller (3 scams + 1 normal)
+          {/* Vibrant Paytm Sky Cyan Band: Demo Controller */}
+          <section className="cyan-band">
+            <div className="container">
+              <div className="cyan-band__head">
+                <h2 className="cyan-band__title">Try Live Scam Scenarios</h2>
+                <span className="cyan-band__sub">Demo controller: 3 scams + 1 normal payment</span>
+              </div>
+              <div className="demo-grid">
+                {DEMO_SCENARIOS.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    className="demo-chip"
+                    data-active={activeDemoId === sc.id}
+                    onClick={() => applyDemo(sc)}
+                  >
+                    <div className="demo-chip__icon">{getDemoIcon(sc.id)}</div>
+                    <span className="demo-chip__title">{sc.label}</span>
+                    <span className="demo-chip__meta">{sc.tag}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      <main className="main-stage container" id="workbench">
+        {activeTab === 'pay' && (
+          <div className="workbench-grid">
+            {/* Left: Paytm UPI Payment Card */}
+            <section className="stock">
+              <h2 className="section-title">UPI Payment Check</h2>
+              <p className="section-sub">
+                Send or approve a collect request with live device context.
+              </p>
+
+              <div className="groove-tabs" role="group" aria-label="Payment flow">
+                <button
+                  type="button"
+                  className="groove-tabs__btn"
+                  aria-pressed={mode === 'send'}
+                  onClick={() => setMode('send')}
+                >
+                  Send money
+                </button>
+                <button
+                  type="button"
+                  className="groove-tabs__btn"
+                  aria-pressed={mode === 'collect'}
+                  onClick={() => setMode('collect')}
+                >
+                  Collect request
+                </button>
+              </div>
+
+              <div className="payee-banner">
+                <div className="payee-avatar">{getInitials(payeeName)}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, color: 'var(--color-paytm-navy)', fontSize: 'var(--text-sm)' }}>
+                    {payeeName}
                   </div>
-                  <div className="demo-grid">
-                    {DEMO_SCENARIOS.map((sc) => (
-                      <button
-                        key={sc.id}
-                        type="button"
-                        className="demo-chip"
-                        data-active={activeDemoId === sc.id}
-                        onClick={() => applyDemo(sc)}
-                      >
-                        <span className="demo-chip__title">{sc.label}</span>
-                        <span className="demo-chip__meta">{sc.tag}</span>
-                      </button>
-                    ))}
+                  <div
+                    style={{
+                      fontFamily: 'var(--font-outlier)',
+                      fontSize: 'var(--text-xs)',
+                      color: 'var(--color-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {payeeUpi}
                   </div>
                 </div>
+              </div>
 
-                <div className="groove-tabs" role="group" aria-label="Payment flow">
-                  <button
-                    type="button"
-                    className="groove-tabs__btn"
-                    aria-pressed={mode === 'send'}
-                    onClick={() => setMode('send')}
-                  >
-                    Send money
-                  </button>
-                  <button
-                    type="button"
-                    className="groove-tabs__btn"
-                    aria-pressed={mode === 'collect'}
-                    onClick={() => setMode('collect')}
-                  >
-                    Collect request
-                  </button>
-                </div>
-
-                <form className="form-grid" onSubmit={handleCheckPayment}>
-                  <div className="form-row-2">
-                    <label className="field">
-                      <span className="field__label">Payee UPI ID</span>
-                      <input
-                        className="field__input field__input--mono"
-                        value={payeeUpi}
-                        onChange={(e) => {
-                          trackKeystroke();
-                          setPayeeUpi(e.target.value);
-                        }}
-                        required
-                      />
-                    </label>
-
-                    <label className="field">
-                      <span className="field__label">Payee name</span>
-                      <input
-                        className="field__input"
-                        value={payeeName}
-                        onChange={(e) => {
-                          trackKeystroke();
-                          setPayeeName(e.target.value);
-                        }}
-                        required
-                      />
-                    </label>
-                  </div>
-
-                  <div className="form-row-2">
-                    <label className="field">
-                      <span className="field__label">Amount (₹)</span>
-                      <input
-                        className="field__input field__input--mono"
-                        type="number"
-                        min={1}
-                        value={amount}
-                        onChange={(e) => {
-                          trackKeystroke();
-                          setAmount(e.target.value);
-                        }}
-                        required
-                      />
-                    </label>
-
-                    <label className="field">
-                      <span className="field__label">Call state (Context collector)</span>
-                      <select
-                        className="field__select"
-                        value={callState}
-                        onChange={(e) => setCallState(e.target.value as CallState)}
-                      >
-                        <option value="idle">Idle (no active call)</option>
-                        <option value="unknown_call">On unknown voice call</option>
-                        <option value="screen_share">Screen share active</option>
-                      </select>
-                    </label>
-                  </div>
-
+              <form className="form-grid" onSubmit={handleCheckPayment}>
+                <div className="form-row-2">
                   <label className="field">
-                    <span className="field__label">Payment note</span>
+                    <span className="field__label">Amount (₹)</span>
                     <input
-                      className="field__input"
-                      value={note}
+                      className="field__input field__input--amount"
+                      type="number"
+                      min={1}
+                      value={amount}
                       onChange={(e) => {
                         trackKeystroke();
-                        setNote(e.target.value);
+                        setAmount(e.target.value);
                       }}
+                      required
                     />
                   </label>
 
-                  <div className="context-bar" aria-label="Live context collector telemetry">
-                    <div className="context-stat">
-                      <span className="context-stat__label">Call state</span>
-                      <span className="context-stat__val">{callState}</span>
-                    </div>
-                    <div className="context-stat">
-                      <span className="context-stat__label">Local hour</span>
-                      <span className="context-stat__val">{hourOfDay}:00</span>
-                    </div>
-                    <div className="context-stat">
-                      <span className="context-stat__label">Entry cadence</span>
-                      <span className="context-stat__val">{typingSpeedMs} ms/key</span>
-                    </div>
-                  </div>
+                  <label className="field">
+                    <span className="field__label">Call state (Context collector)</span>
+                    <select
+                      className="field__select"
+                      value={callState}
+                      onChange={(e) => setCallState(e.target.value as CallState)}
+                    >
+                      <option value="idle">Idle (no active call)</option>
+                      <option value="unknown_call">On unknown voice call</option>
+                      <option value="screen_share">Screen share active</option>
+                    </select>
+                  </label>
+                </div>
 
-                  <button type="submit" className="btn btn--navy btn--full" disabled={isChecking}>
-                    <ShieldCheck size={18} />
-                    {isChecking
-                      ? 'Scoring 7 signals...'
-                      : mode === 'collect'
-                      ? 'Check & approve collect'
-                      : 'Check & pay'}
-                  </button>
-                </form>
+                <div className="form-row-2">
+                  <label className="field">
+                    <span className="field__label">Payee UPI ID</span>
+                    <input
+                      className="field__input field__input--mono"
+                      value={payeeUpi}
+                      onChange={(e) => {
+                        trackKeystroke();
+                        setPayeeUpi(e.target.value);
+                      }}
+                      required
+                    />
+                  </label>
 
-                {passBanner && (
-                  <div
-                    style={{
-                      marginTop: 'var(--space-md)',
-                      padding: 'var(--space-sm) var(--space-md)',
-                      borderRadius: 'var(--radius-input)',
-                      border: 'var(--rule-hair) solid var(--color-success)',
-                      color: 'var(--color-success)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      fontSize: 'var(--text-sm)',
+                  <label className="field">
+                    <span className="field__label">Payee name</span>
+                    <input
+                      className="field__input"
+                      value={payeeName}
+                      onChange={(e) => {
+                        trackKeystroke();
+                        setPayeeName(e.target.value);
+                      }}
+                      required
+                    />
+                  </label>
+                </div>
+
+                <label className="field">
+                  <span className="field__label">Payment note</span>
+                  <input
+                    className="field__input"
+                    value={note}
+                    onChange={(e) => {
+                      trackKeystroke();
+                      setNote(e.target.value);
                     }}
-                  >
-                    <CheckCircle2 size={16} />
-                    <span>{passBanner}</span>
-                  </div>
-                )}
-              </section>
+                  />
+                </label>
 
-              {/* Right: Live Risk Score & 7 Signals */}
-              <section className="stock hairline-panel">
-                <div className="score-header">
-                  <div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
-                      Risk score (0–100)
-                    </div>
-                    <div className="score-figure">
-                      {lastResult ? lastResult.risk_score : '--'}
-                    </div>
+                <div className="context-bar" aria-label="Live context collector telemetry">
+                  <div className="context-stat">
+                    <span className="context-stat__label">Call state</span>
+                    <span className="context-stat__val">{callState}</span>
                   </div>
-
-                  <div style={{ textAlign: 'right' }}>
-                    {lastResult ? (
-                      <span className={`score-band score-band--${lastResult.decision}`}>
-                        {lastResult.decision.toUpperCase()}
-                      </span>
-                    ) : (
-                      <span className="score-band">READY</span>
-                    )}
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)', marginTop: '4px' }}>
-                      &gt;70 block · 40–70 warn · &lt;40 pass
-                    </div>
+                  <div className="context-stat">
+                    <span className="context-stat__label">Local hour</span>
+                    <span className="context-stat__val">{hourOfDay}:00</span>
+                  </div>
+                  <div className="context-stat">
+                    <span className="context-stat__label">Entry cadence</span>
+                    <span className="context-stat__val">{typingSpeedMs} ms/key</span>
                   </div>
                 </div>
 
+                <button type="submit" className="btn btn--navy btn--full" disabled={isChecking}>
+                  <ShieldCheck size={18} />
+                  {isChecking
+                    ? 'Scoring 7 signals...'
+                    : mode === 'collect'
+                    ? 'Check & approve collect'
+                    : 'Check & pay securely'}
+                </button>
+              </form>
+
+              {passBanner && (
+                <div
+                  style={{
+                    marginTop: 'var(--space-md)',
+                    padding: 'var(--space-sm) var(--space-md)',
+                    borderRadius: 'var(--radius-input)',
+                    border: 'var(--rule-hair) solid var(--color-success)',
+                    backgroundColor: 'color-mix(in srgb, var(--color-success) 8%, transparent)',
+                    color: 'var(--color-success)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 500,
+                  }}
+                >
+                  <CheckCircle2 size={16} />
+                  <span>{passBanner}</span>
+                </div>
+              )}
+            </section>
+
+            {/* Right: Deep Navy Risk Score + 7 Signals */}
+            <section className="stock">
+              <div className="score-header">
                 <div>
-                  <div style={{ fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--color-muted)', marginBottom: '8px' }}>
-                    7 risk signals
+                  <div style={{ fontSize: 'var(--text-xs)', opacity: 0.8, marginBottom: '4px' }}>
+                    Risk score (0–100)
                   </div>
+                  <div className="score-figure">
+                    {lastResult ? lastResult.risk_score : '--'}
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'right' }}>
                   {lastResult ? (
-                    <div className="signal-list">
-                      {lastResult.signals.map((sig) => (
+                    <span className={`score-band score-band--${lastResult.decision}`}>
+                      {lastResult.decision === 'block' ? (
+                        <ShieldAlert size={14} />
+                      ) : (
+                        <Activity size={14} />
+                      )}
+                      {lastResult.decision.toUpperCase()}
+                    </span>
+                  ) : (
+                    <span className="score-band">READY</span>
+                  )}
+                  <div style={{ fontSize: 'var(--text-xs)', opacity: 0.78, marginTop: '6px' }}>
+                    &gt;70 block · 40–70 warn · &lt;40 pass
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="section-title" style={{ fontSize: 'var(--text-md)' }}>
+                  7 fraud signals
+                </h3>
+                <p className="section-sub" style={{ marginBottom: 'var(--space-sm)' }}>
+                  Live weighted rules &amp; context breakdown
+                </p>
+
+                {lastResult ? (
+                  <div className="signal-list">
+                    {lastResult.signals.map((sig) => {
+                      const pct = Math.min(100, Math.round((sig.score / 32) * 100));
+                      return (
                         <div key={sig.key} className="signal-row">
-                          <div>
+                          <div style={{ minWidth: 0 }}>
                             <div className="signal-row__name">{sig.name}</div>
                             <div style={{ color: 'var(--color-muted)' }}>{sig.detail}</div>
+                            <div className="signal-meter">
+                              <div
+                                className={`signal-meter__fill ${
+                                  sig.score >= 18 ? 'signal-meter__fill--high' : ''
+                                }`}
+                                style={{ width: `${Math.max(4, pct)}%` }}
+                              />
+                            </div>
                           </div>
                           <span className="signal-row__val">+{sig.score}</span>
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-muted)' }}>
-                      Pick a demo scenario or enter a payment and click Check &amp; pay to inspect all 7 fraud signals.
-                    </p>
-                  )}
-                </div>
-              </section>
-            </div>
-          </>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-muted)' }}>
+                    Loading risk signals...
+                  </p>
+                )}
+              </div>
+            </section>
+          </div>
         )}
 
         {activeTab === 'complaints' && (
@@ -568,9 +722,40 @@ export function App() {
         )}
       </main>
 
+      {/* Mobile Bottom App Navigation Bar */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <button
+          type="button"
+          className="mobile-bottom-nav__btn"
+          aria-selected={activeTab === 'pay'}
+          onClick={() => setActiveTab('pay')}
+        >
+          <ShieldCheck size={20} />
+          <span>Pay &amp; Shield</span>
+        </button>
+        <button
+          type="button"
+          className="mobile-bottom-nav__btn"
+          aria-selected={activeTab === 'complaints'}
+          onClick={() => setActiveTab('complaints')}
+        >
+          <FileWarning size={20} />
+          <span>1930 Tracker</span>
+        </button>
+        <button
+          type="button"
+          className="mobile-bottom-nav__btn"
+          aria-selected={activeTab === 'metrics'}
+          onClick={() => setActiveTab('metrics')}
+        >
+          <BarChart3 size={20} />
+          <span>Metrics</span>
+        </button>
+      </nav>
+
       <footer className="footer-mast">
         <div className="container footer-mast__inner">
-          <span>ScamShield PWA · React + FastAPI architecture</span>
+          <span>Paytm ScamShield PWA · React + FastAPI architecture</span>
           <span>Endpoints: POST /check-payment · POST /report-fraud · GET /metrics</span>
         </div>
       </footer>
