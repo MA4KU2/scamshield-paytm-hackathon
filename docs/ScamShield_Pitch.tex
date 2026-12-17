@@ -1,0 +1,78 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{titlesec}
+
+\definecolor{paytmNavy}{HTML}{002970}
+\definecolor{paytmCyan}{HTML}{00BAF2}
+\definecolor{slateText}{HTML}{334155}
+
+\hypersetup{
+  colorlinks=true,
+  urlcolor=paytmNavy,
+  linkcolor=paytmNavy
+}
+
+\titleformat{\section}{\large\bfseries\color{paytmNavy}}{}{0em}{}[\titlerule]
+\titlespacing*{\section}{0pt}{10pt}{6pt}
+\setlist[itemize]{nosep, leftmargin=1.4em}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries\color{paytmNavy} ScamShield: Real-Time UPI Social-Engineering Defense}\\[4pt]
+  {\small\color{slateText} Hackathon Pitch Deck / Submission Brief \quad|\quad Concept Prototype (Not Affiliated with Paytm)}\\[4pt]
+  {\small
+    \textbf{Live App:} \href{https://paytm-scamshield.vercel.app}{paytm-scamshield.vercel.app} \quad|\quad
+    \textbf{GitHub:} \href{https://github.com/VamshiBilla07/Block.sol}{github.com/VamshiBilla07/Block.sol}
+  }
+\end{center}
+
+\section{The Problem}
+UPI transfers settle irreversibly in seconds. Modern scams---\textbf{Digital Arrest} impersonation, \textbf{OLX QR / Collect} traps, and \textbf{KYC urgency} calls---do not exploit technical vulnerabilities; they exploit human panic in real time while the victim is on an active phone call or screen-sharing session. Once the PIN is entered, recovery is slow and unlikely.
+
+\section{Our Solution: ScamShield}
+ScamShield intercepts risky UPI transactions \textbf{before money leaves the account} by combining device/behavioral context, an ML + rules risk engine, a forced 30-second cool-off timer, and local-language voice warnings.
+
+\begin{itemize}
+  \item \textbf{Context Collector (Opt-in):} Captures active call / screen-share state, local hour, and entry cadence alongside transaction mode (\texttt{send} vs.\ \texttt{collect}), payee VPA, and amount.
+  \item \textbf{7-Signal Hybrid Scorer (0--100):} Evaluates active call state, collect-request direction, amount anomaly, payee/intent reputation, time-of-day risk, mule graph fan-in, and keystroke cadence.
+  \item \textbf{Three-Tier Decision Bands:}
+    \texttt{< 40} $\rightarrow$ \textbf{Pass} (instant verification);
+    \texttt{40--70} $\rightarrow$ \textbf{Warn} (warning modal);
+    \texttt{> 70} $\rightarrow$ \textbf{Block / Hard Stop} (30s cool-off + voice alert).
+  \item \textbf{Multilingual Voice + Cool-Off Modal:} Speaks warnings in \textbf{English, Hindi (\texttt{hi-IN}), and Marathi (\texttt{mr-IN})} with Replay/Mute controls, a 30-second countdown, \textbf{Call family}, and \textbf{Cancel \& stay safe}.
+  \item \textbf{1930 Complaint Tracker:} Generates an AI-drafted complaint and 5-step mock 1930 Cybercrime Portal timeline prefilled from the blocked transaction.
+\end{itemize}
+
+\section{Demo Scenarios Included}
+\begin{tabularx}{\textwidth}{@{}l l l X@{}}
+\toprule
+\textbf{Scenario} & \textbf{Mode} & \textbf{Band} & \textbf{Key Trigger Signals} \\
+\midrule
+Digital Arrest Call & Send (INR~48,500) & Block (88) & Unknown active call, high amount anomaly, CBI impersonation VPA \\
+OLX QR Collect Trap & Collect (INR~12,000) & Block (97) & Incoming collect request, active screen share, mule VPA \\
+KYC Update Urgency & Send (INR~4,999) & Warn (58) & Unknown active call, KYC reactivation keyword \\
+Local Kirana Store & Send (INR~185) & Pass (12) & Verified merchant, no active call, normal amount \\
+\bottomrule
+\end{tabularx}
+
+\section{Tech Stack \& Architecture}
+\begin{itemize}
+  \item \textbf{Frontend:} React 19, TypeScript, installable Mobile PWA (\texttt{manifest.webmanifest}, \texttt{sw.js}), Web Speech API (\texttt{speechSynthesis}), responsive Paytm-inspired UI with mobile bottom navigation.
+  \item \textbf{Backend:} Python FastAPI (\texttt{/api/v1/*}), \texttt{scikit-learn} classifier (\texttt{model.joblib}), SQLite persistence, and cached TTS audio.
+  \item \textbf{Deployment:} Unified full-stack deployment on Vercel (React static bundle + Python Serverless Function at \texttt{api/index.py}) with automatic local fallback if offline.
+  \item \textbf{Model Benchmark (4,000 test txns):} 90.0\% catch rate, 2.62\% false-positive rate, 85.9\% precision.
+\end{itemize}
+
+\section{Privacy \& DPDP Act Alignment}
+On first launch, ScamShield presents an explicit DPDP Act consent prompt (\textit{``Allow call-state and device signals?''}). In this hackathon prototype, OS call/screen-share signals and 1930 portal filings are simulated; production deployment uses opt-in OS telephony APIs with user consent.
+
+\end{document}
