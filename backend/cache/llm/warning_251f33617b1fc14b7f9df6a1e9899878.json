@@ -1,0 +1,5 @@
+{
+ "title": "Stop! Possible KYC scam",
+ "message": "If you continue, Rs 4,999 will leave your account. This looks like a KYC fraud call. Do not enter your PIN and hang up or call your bank on the official number.",
+ "_model": "groq:openai/gpt-oss-120b"
+}

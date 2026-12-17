@@ -1,0 +1,5 @@
+{
+ "title": "Stop! Possible scam payment",
+ "message": "If you continue, Rs 48,000 will leave your account. This looks like a fake CBI or police scam. Do not enter your PIN and call your bank on the official number.",
+ "_model": "groq:openai/gpt-oss-120b"
+}
