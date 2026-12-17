@@ -70,7 +70,7 @@ Remove the AI and nothing useful is left:
 
 | Provider | Why | Default model (change in `.env`) |
 |---|---|---|
-| Groq (primary) | free tier, very fast: fits the 4 s budget | `llama-3.3-70b-versatile` |
+| Groq (primary) | free tier, very fast: fits the 4 s budget | `openai/gpt-oss-120b` |
 | OpenRouter (backup) | free `:free` models; used when Groq rate-limits or fails | `google/gemma-4-31b-it:free` |
 | Anthropic Claude (optional) | best quality if you have credits: add `anthropic` to `LLM_PROVIDERS` | `claude-haiku-5-5` |
 

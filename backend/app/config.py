@@ -31,7 +31,7 @@ LLM_PROVIDERS: list[str] = [
     p.strip().lower() for p in os.getenv("LLM_PROVIDERS", "groq,openrouter").split(",") if p.strip()
 ]
 GROQ_API_KEY: str | None = os.getenv("GROQ_API_KEY") or None
-GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 OPENROUTER_API_KEY: str | None = os.getenv("OPENROUTER_API_KEY") or None
 OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free")
 ANTHROPIC_API_KEY: str | None = os.getenv("ANTHROPIC_API_KEY") or None

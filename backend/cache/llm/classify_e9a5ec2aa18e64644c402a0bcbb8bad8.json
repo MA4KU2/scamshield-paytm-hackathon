@@ -1,0 +1,12 @@
+{
+ "is_scam_text": true,
+ "scam_type": "digital_arrest",
+ "confidence": 0.98,
+ "red_flags": [
+  "arrest warrant",
+  "CBI Cyber Cell",
+  "stay on the video call",
+  "transfer the verification amount"
+ ],
+ "_model": "groq:openai/gpt-oss-120b"
+}

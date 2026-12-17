@@ -1,0 +1,5 @@
+{
+ "title": "Stop! Possible fake customer care",
+ "message": "If you enter your PIN, Rs 4,999 will leave your account. This is a fake customer‑care scam. Do not enter the PIN, hang up and call your bank on the official number.",
+ "_model": "groq:openai/gpt-oss-120b"
+}
