@@ -24,7 +24,7 @@ await esbuild.build({
   outfile: 'dist/assets/index.js',
   external: ['/cotton.svg', '/felt.svg'],
   define: {
-    'import.meta.env.VITE_API_URL': JSON.stringify(process.env.VITE_API_URL || 'http://localhost:8000'),
+    'import.meta.env.VITE_API_URL': JSON.stringify(process.env.VITE_API_URL || ''),
   },
   loader: {
     '.svg': 'file',

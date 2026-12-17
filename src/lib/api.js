@@ -9,7 +9,10 @@
 
 const API_ROOT =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) ||
-  'http://localhost:8000';
+  // Default: the backend on the same machine that served this page (works from a phone too).
+  (typeof window !== 'undefined' && window.location?.hostname
+    ? `${window.location.protocol}//${window.location.hostname}:8000`
+    : 'http://localhost:8000');
 const API = `${API_ROOT.replace(/\/$/, '')}/api/v1`;
 
 // The prototype has one signed-in demo user (seeded by backend/scripts/seed_db.py).

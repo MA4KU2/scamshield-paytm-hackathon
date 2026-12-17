@@ -16,7 +16,7 @@ const ctx = await esbuild.context({
   outfile: path.join(outDir, 'assets/index.js'),
   external: ['/cotton.svg', '/felt.svg'],
   define: {
-    'import.meta.env.VITE_API_URL': JSON.stringify(process.env.VITE_API_URL || 'http://localhost:8000'),
+    'import.meta.env.VITE_API_URL': JSON.stringify(process.env.VITE_API_URL || ''),
   },
 });
 
