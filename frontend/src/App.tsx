@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, Shield, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Download, ShieldCheck } from 'lucide-react';
 import { ComplaintTracker } from './components/ComplaintTracker';
 import { MetricsDashboard } from './components/MetricsDashboard';
 import { ScamShieldModal } from './components/ScamShieldModal';
@@ -276,14 +276,10 @@ export function App() {
     <div className="desk-shell">
       <header className="topbar">
         <div className="container topbar__inner">
-          <a href="#top" className="brand" onClick={(e) => { e.preventDefault(); setActiveTab('pay'); }}>
-            <Shield className="brand__mark" size={24} strokeWidth={2} color="var(--color-paytm-cyan)" />
-            <span className="brand__wordmark">
-              <span>
-                <span className="brand__pay">pay</span>
-                <span className="brand__tm">tm</span>
-              </span>
-              <span className="brand__shield">ScamShield</span>
+          <a href="#top" className="brand" onClick={(e) => { e.preventDefault(); setActiveTab('pay'); }} aria-label="Paytm">
+            <span className="brand__wordmark" style={{ fontSize: '1.5rem', fontWeight: 800, letterSpacing: '-0.04em' }}>
+              <span className="brand__pay">pay</span>
+              <span className="brand__tm">tm</span>
             </span>
           </a>
 
