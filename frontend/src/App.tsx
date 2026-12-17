@@ -23,6 +23,7 @@ import {
   DEMO_SCENARIOS,
   getMetrics,
   INITIAL_METRICS,
+  recordPaymentAction,
   submitComplaint,
 } from './lib/api.js';
 import type {
@@ -245,19 +246,22 @@ export function App() {
 
     const numericAmount = Number(amount) || 0;
     try {
-      const res = (await checkPayment({
-        mode,
-        payee_upi: payeeUpi,
-        payee_name: payeeName,
-        amount: numericAmount,
-        note,
-        context: {
-          call_state: consentDecision === 'declined' ? 'idle' : callState,
-          timestamp: new Date().toISOString(),
-          hour_of_day: hourOfDay,
-          typing_speed_ms: typingSpeedMs,
+      const res = (await checkPayment(
+        {
+          mode,
+          payee_upi: payeeUpi,
+          payee_name: payeeName,
+          amount: numericAmount,
+          note,
+          context: {
+            call_state: consentDecision === 'declined' ? 'idle' : callState,
+            timestamp: new Date().toISOString(),
+            hour_of_day: hourOfDay,
+            typing_speed_ms: typingSpeedMs,
+          },
         },
-      })) as PaymentCheckResponse;
+        lang
+      )) as PaymentCheckResponse;
 
       setLastResult(res);
 
@@ -281,6 +285,7 @@ export function App() {
     setShowModal(false);
     window.speechSynthesis?.cancel();
     if (lastResult) {
+      recordPaymentAction(lastResult.transaction_id, 'cancelled');
       logDecision(lastResult, Number(amount) || 0, 'block');
       setEndBanner({
         type: 'cancelled',
@@ -293,6 +298,7 @@ export function App() {
     setShowModal(false);
     window.speechSynthesis?.cancel();
     if (lastResult) {
+      recordPaymentAction(lastResult.transaction_id, 'proceeded');
       logDecision(lastResult, Number(amount) || 0);
     }
     setEndBanner({
