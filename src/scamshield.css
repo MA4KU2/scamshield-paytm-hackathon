@@ -917,8 +917,30 @@
   font-size: var(--text-xs);
 }
 
+.footer-mast__credit {
+  font-weight: 600;
+  color: var(--color-paytm-navy);
+  opacity: 0.75;
+}
+
+/* Phones: keep the footer (credit + disclaimer) but drop the API line,
+   and lift it above the fixed bottom nav. */
 @media (max-width: 48rem) {
+  .main-stage {
+    padding-bottom: var(--space-lg);
+  }
+
   .footer-mast {
+    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    text-align: center;
+  }
+
+  .footer-mast__inner {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .footer-mast__api {
     display: none;
   }
 }

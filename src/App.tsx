@@ -921,7 +921,8 @@ export function App() {
       <footer className="footer-mast">
         <div className="container footer-mast__inner">
           <span>Concept prototype, not affiliated with Paytm.</span>
-          <span>API: /api/v1 (check-payment · complaints · metrics · demo/scenarios)</span>
+          <span className="footer-mast__credit">Backend &amp; AI: MA4KU2 · Frontend: VamshiBilla07</span>
+          <span className="footer-mast__api">API: /api/v1 (check-payment · complaints · metrics · demo/scenarios)</span>
         </div>
       </footer>
 
