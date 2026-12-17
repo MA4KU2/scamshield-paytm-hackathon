@@ -27,6 +27,7 @@ const mime = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
   '.webmanifest': 'application/manifest+json',
   '.json': 'application/json',
 };
@@ -60,6 +61,6 @@ const server = http.createServer((req, res) => {
   res.end('Not found');
 });
 
-server.listen(port, '127.0.0.1', () => {
-  console.log(`ScamShield dev server running at http://127.0.0.1:${port}`);
+server.listen(port, () => {
+  console.log(`ScamShield dev server running at http://localhost:${port}`);
 });
