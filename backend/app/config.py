@@ -26,8 +26,17 @@ def _path(name: str, default: Path) -> Path:
 DEMO_MODE: bool = _bool("DEMO_MODE", True)
 # LLM_DISABLED forces every LLM call onto its non-LLM fallback (used by tests and as a kill switch).
 LLM_DISABLED: bool = _bool("LLM_DISABLED", False)
+# LLM providers, tried in order: "groq", "openrouter", "anthropic". Each one needs its key.
+LLM_PROVIDERS: list[str] = [
+    p.strip().lower() for p in os.getenv("LLM_PROVIDERS", "groq,openrouter").split(",") if p.strip()
+]
+GROQ_API_KEY: str | None = os.getenv("GROQ_API_KEY") or None
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+OPENROUTER_API_KEY: str | None = os.getenv("OPENROUTER_API_KEY") or None
+OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free")
 ANTHROPIC_API_KEY: str | None = os.getenv("ANTHROPIC_API_KEY") or None
-LLM_MODEL: str = os.getenv("LLM_MODEL", "claude-haiku-5-5")
+ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", os.getenv("LLM_MODEL", "claude-haiku-5-5"))
+# Total time budget for one LLM step (all providers together). The payment check never waits longer.
 LLM_TIMEOUT_S: float = float(os.getenv("LLM_TIMEOUT_S", "4"))
 TTS_ENABLED: bool = _bool("TTS_ENABLED", True)
 TTS_TIMEOUT_S: float = float(os.getenv("TTS_TIMEOUT_S", "4"))

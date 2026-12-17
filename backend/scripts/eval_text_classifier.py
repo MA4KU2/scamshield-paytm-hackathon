@@ -3,8 +3,8 @@
 Input: JSONL, one object per line: {"text": "...", "language": "en|hi|mr", "label": "<scam_type or none>"}
        (see tests/data/scam_texts.sample.jsonl). label "none" = not a scam.
 Usage: python scripts/eval_text_classifier.py tests/data/scam_texts.jsonl
-Reports, for Claude and for the keyword fallback: scam-vs-not accuracy, recall, false-positive
-rate, and scam_type accuracy on scam rows. Live LLM calls need ANTHROPIC_API_KEY (and are cached).
+Reports, for the LLM and for the keyword fallback: scam-vs-not accuracy, recall, false-positive
+rate, and scam_type accuracy on scam rows. Live LLM calls need GROQ_API_KEY / OPENROUTER_API_KEY (and are cached).
 """
 from __future__ import annotations
 
@@ -40,12 +40,12 @@ def main(path: str) -> None:
     fallback = [llm._keyword_verdict(None, r["text"], None) for r in rows]
     print("keyword fallback:", score(rows, fallback))
     if not llm.is_available():
-        print("LLM: not available (set ANTHROPIC_API_KEY); only the fallback was measured")
+        print("LLM: not available (set GROQ_API_KEY / OPENROUTER_API_KEY); only the fallback was measured")
         return
     preds = [llm.classify_text(None, r["text"], None) for r in rows]
     if any(p["source"] == "keyword_fallback" for p in preds):
         print("warning: some LLM calls failed and fell back; numbers below mix both")
-    print("claude (" + llm.config.LLM_MODEL + "):", score(rows, preds))
+    print("llm (" + ", ".join(llm.model_name(p) for p in llm.configured_providers()) + "):", score(rows, preds))
 
 
 if __name__ == "__main__":

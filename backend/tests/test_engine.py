@@ -80,3 +80,76 @@ def test_llm_disabled_in_tests():
 def test_warning_fallback_says_money_leaves():
     w = llm.write_warning("collect_request_scam", ["COLLECT_REQUEST"], "en", 4999, "KYC Desk")
     assert w["source"] == "template" and "LEAVE" in w["message"]
+
+
+# ---------- provider chain (Groq / OpenRouter), exercised through a mock HTTP server ----------
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.fixture()
+def mock_providers(monkeypatch, tmp_path):
+    calls = []
+
+    def install(handler):
+        monkeypatch.setattr(config, "LLM_DISABLED", False)
+        monkeypatch.setattr(config, "LLM_PROVIDERS", ["groq", "openrouter"])
+        monkeypatch.setattr(config, "GROQ_API_KEY", "test-groq")
+        monkeypatch.setattr(config, "OPENROUTER_API_KEY", "test-or")
+        monkeypatch.setattr(config, "CACHE_DIR", tmp_path)
+        monkeypatch.setattr(llm, "_skip_until", {})
+
+        def wrapped(request):
+            calls.append((request.url.host, json.loads(request.content)))
+            return handler(request)
+        monkeypatch.setattr(llm, "_http", httpx.Client(transport=httpx.MockTransport(wrapped)))
+        return calls
+    return install
+
+
+def _reply(content: str) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+
+
+def test_groq_json_reply_is_parsed_and_cached(mock_providers):
+    calls = mock_providers(lambda r: _reply(
+        '```json\n{"is_scam_text": true, "scam_type": "kyc_scam", "confidence": 0.93, '
+        '"red_flags": ["KYC expiring", "refund via collect"]}\n```'))
+    v = llm.classify_text("KYC refund", "kyc expiring", None)
+    assert v["source"] == "llm" and v["scam_type"] == "kyc_scam" and v["confidence"] == 0.93
+    host, body = calls[0]
+    assert host == "api.groq.com" and body["response_format"] == {"type": "json_object"}
+    assert body["temperature"] == 0 and '"scam_type"' in body["messages"][0]["content"]
+    assert llm.classify_text("KYC refund", "kyc expiring", None)["source"] == "cache"
+    assert len(calls) == 1
+
+
+def test_rate_limited_groq_falls_through_to_openrouter(mock_providers):
+    def handler(request):
+        if request.url.host == "api.groq.com":
+            return httpx.Response(429, json={"error": "rate limited"})
+        return _reply('{"title": "Stop! Scam", "message": "Money will LEAVE your account. Cut the call."}')
+    calls = mock_providers(handler)
+    w = llm.write_warning("kyc_scam", ["ON_CALL"], "en", 999, None)
+    assert w["source"] == "llm" and w["title"] == "Stop! Scam"
+    assert [c[0] for c in calls] == ["api.groq.com", "openrouter.ai"]
+    assert llm.last_provider().startswith("openrouter:")
+    # groq is now on a short backoff: the next call goes straight to openrouter
+    llm.write_warning("digital_arrest", ["ON_CALL"], "en", 999, None)
+    assert calls[-1][0] == "openrouter.ai" and len(calls) == 3
+
+
+def test_bad_json_from_all_providers_uses_fallback(mock_providers):
+    mock_providers(lambda r: _reply("sorry, I cannot help with that"))
+    v = llm.classify_text(None, "CBI arrest warrant, stay on video call", None)
+    assert v["source"] == "keyword_fallback" and v["scam_type"] == "digital_arrest"
+
+
+def test_unreachable_provider_is_skipped(mock_providers):
+    def handler(request):
+        raise httpx.ConnectError("no network")
+    calls = mock_providers(handler)
+    llm.classify_text("x1", None, None)
+    llm.classify_text("x2", None, None)
+    assert len(calls) == 2  # one try per provider, then both are on the offline backoff
+    assert not llm.is_available()

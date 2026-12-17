@@ -1,11 +1,18 @@
-"""LLM layer (Anthropic Claude): reads scam text, writes the warning, drafts the complaint.
+"""LLM layer: reads scam text, writes the warning, drafts the complaint.
+
+Providers (LLM_PROVIDERS, tried in order inside one time budget):
+  groq        OpenAI-compatible API, free tier, very fast (default primary)
+  openrouter  OpenAI-compatible API, free ":free" models (default backup)
+  anthropic   Claude via the official SDK (optional, if you have credits)
 
 Every function:
   1. looks in the disk cache (hash of inputs -> JSON) first,
-  2. otherwise calls Claude with a hard timeout (LLM_TIMEOUT_S, default 4 s), no retries,
-  3. validates the structured output,
+  2. otherwise calls the providers with a hard total budget (LLM_TIMEOUT_S, default 4 s), no retries,
+  3. validates the JSON output against a Pydantic schema,
   4. falls back to a non-LLM path (keyword heuristic / templates) on any failure.
 Only real LLM outputs are cached, so a warmed cache replays genuine model text offline.
+The cache key does not depend on the provider, so a cache warmed with Groq still works if you
+switch to OpenRouter on demo day.
 """
 from __future__ import annotations
 
@@ -17,6 +24,7 @@ import threading
 import time
 from typing import Literal
 
+import httpx
 from pydantic import BaseModel
 
 from .. import config
@@ -25,23 +33,30 @@ from . import templates
 log = logging.getLogger("scamshield.llm")
 
 PROMPT_VERSION = "v1"
-_OFFLINE_BACKOFF_S = 60.0
+_OFFLINE_BACKOFF_S = 60.0     # unreachable (venue Wi-Fi down): skip this provider for a minute
+_RATE_LIMIT_BACKOFF_S = 20.0  # 429 on a free tier: skip this provider briefly, try the next one
 
 try:
     import anthropic
-except ImportError:  # pragma: no cover - dependency is in requirements.txt
+except ImportError:  # optional: only needed for the "anthropic" provider
     anthropic = None
 
-_client = None
-_client_lock = threading.Lock()
-_offline_until = 0.0
+_OPENAI_COMPATIBLE = {
+    "groq": ("https://api.groq.com/openai/v1", lambda: config.GROQ_API_KEY, lambda: config.GROQ_MODEL),
+    "openrouter": ("https://openrouter.ai/api/v1", lambda: config.OPENROUTER_API_KEY, lambda: config.OPENROUTER_MODEL),
+}
+
+_lock = threading.Lock()
+_http: httpx.Client | None = None
+_anthropic_client = None
+_skip_until: dict[str, float] = {}
 
 SCAM_TYPES = ["collect_request_scam", "fake_customer_care", "kyc_scam", "digital_arrest",
               "impersonation", "none", "unknown"]
 LANG_NAMES = {"en": "English", "hi": "Hindi (Devanagari script)", "mr": "Marathi (Devanagari script)"}
 
 
-# ---------- structured output schemas (what Claude must return) ----------
+# ---------- structured output schemas (what the model must return) ----------
 class TextVerdict(BaseModel):
     is_scam_text: bool
     scam_type: Literal["collect_request_scam", "fake_customer_care", "kyc_scam", "digital_arrest",
@@ -59,26 +74,153 @@ class ComplaintDraft(BaseModel):
     draft_text: str
 
 
-# ---------- plumbing ----------
-def _get_client():
-    global _client
-    if config.LLM_DISABLED or anthropic is None or not config.ANTHROPIC_API_KEY:
-        return None
-    with _client_lock:
-        if _client is None:
-            _client = anthropic.Anthropic(
-                api_key=config.ANTHROPIC_API_KEY, timeout=config.LLM_TIMEOUT_S, max_retries=0
-            )
-    return _client
+# ---------- provider plumbing ----------
+def _has_key(provider: str) -> bool:
+    if provider in _OPENAI_COMPATIBLE:
+        return bool(_OPENAI_COMPATIBLE[provider][1]())
+    if provider == "anthropic":
+        return anthropic is not None and bool(config.ANTHROPIC_API_KEY)
+    return False
+
+
+def configured_providers() -> list[str]:
+    if config.LLM_DISABLED:
+        return []
+    return [p for p in config.LLM_PROVIDERS if _has_key(p)]
+
+
+def model_name(provider: str) -> str:
+    if provider in _OPENAI_COMPATIBLE:
+        return _OPENAI_COMPATIBLE[provider][2]()
+    return config.ANTHROPIC_MODEL
 
 
 def is_available() -> bool:
-    return _get_client() is not None and time.monotonic() >= _offline_until
+    now = time.monotonic()
+    return any(_skip_until.get(p, 0.0) <= now for p in configured_providers())
+
+
+def _http_client() -> httpx.Client:
+    global _http
+    with _lock:
+        if _http is None:
+            _http = httpx.Client()
+    return _http
+
+
+def _schema_instructions(schema: type[BaseModel]) -> str:
+    props = schema.model_json_schema()["properties"]
+    fields = []
+    for name, spec in props.items():
+        if "enum" in spec:
+            kind = "one of " + ", ".join(f'"{v}"' for v in spec["enum"])
+        elif spec.get("type") == "array":
+            kind = "array of strings"
+        else:
+            kind = spec.get("type", "string")
+        fields.append(f'  "{name}": {kind}')
+    return ("\n\nReply with ONLY a JSON object, no markdown, no extra text, with exactly these keys:\n{\n"
+            + ",\n".join(fields) + "\n}")
+
+
+def _parse_json(schema: type[BaseModel], text: str) -> BaseModel:
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text)
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < 0:
+        raise ValueError("no JSON object in reply")
+    return schema.model_validate_json(text[start:end + 1])
+
+
+def _call_openai_compatible(provider: str, schema: type[BaseModel], system: str, user: str,
+                            max_tokens: int, timeout: float) -> BaseModel:
+    base, key, model = _OPENAI_COMPATIBLE[provider]
+    headers = {"Authorization": f"Bearer {key()}"}
+    if provider == "openrouter":
+        headers["X-Title"] = "ScamShield"
+    body = {
+        "model": model(),
+        "messages": [{"role": "system", "content": system + _schema_instructions(schema)},
+                     {"role": "user", "content": user}],
+        "response_format": {"type": "json_object"},
+        "temperature": 0,           # same input -> (nearly) same output: keeps the demo stable
+        "max_tokens": max_tokens,
+    }
+    resp = _http_client().post(f"{base}/chat/completions", json=body, headers=headers, timeout=timeout)
+    resp.raise_for_status()
+    data = resp.json()
+    choice = data["choices"][0]
+    if choice.get("finish_reason") == "length":
+        raise ValueError("reply cut off (max_tokens)")
+    return _parse_json(schema, choice["message"]["content"] or "")
+
+
+def _call_anthropic(schema: type[BaseModel], system: str, user: str, max_tokens: int, timeout: float) -> BaseModel:
+    global _anthropic_client
+    with _lock:
+        if _anthropic_client is None:
+            _anthropic_client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, max_retries=0)
+    resp = _anthropic_client.messages.parse(
+        model=config.ANTHROPIC_MODEL,
+        max_tokens=max_tokens,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+        output_format=schema,
+        output_config={"effort": "low"},  # latency matters more than deep reasoning here
+        timeout=timeout,
+    )
+    if resp.stop_reason in ("refusal", "max_tokens"):
+        raise ValueError(f"stop_reason={resp.stop_reason}")
+    return resp.parsed_output
+
+
+_last_provider = threading.local()
+
+
+def _call(schema: type[BaseModel], system: str, user: str, max_tokens: int) -> BaseModel | None:
+    """Try each configured provider in order within one LLM_TIMEOUT_S budget.
+    Returns None if all fail (the caller then uses its non-LLM fallback)."""
+    deadline = time.monotonic() + config.LLM_TIMEOUT_S
+    _last_provider.name = None
+    for provider in configured_providers():
+        now = time.monotonic()
+        remaining = deadline - now
+        if remaining < 0.3:
+            break
+        if _skip_until.get(provider, 0.0) > now:
+            continue
+        try:
+            if provider == "anthropic":
+                out = _call_anthropic(schema, system, user, max_tokens, remaining)
+            else:
+                out = _call_openai_compatible(provider, schema, system, user, max_tokens, remaining)
+            _last_provider.name = f"{provider}:{model_name(provider)}"
+            return out
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            _skip_until[provider] = time.monotonic() + _OFFLINE_BACKOFF_S
+            log.warning("%s unreachable (%s); skipping it for %ss", provider, type(exc).__name__, _OFFLINE_BACKOFF_S)
+        except httpx.TimeoutException:
+            log.warning("%s timed out", provider)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code == 429:
+                _skip_until[provider] = time.monotonic() + _RATE_LIMIT_BACKOFF_S
+            log.warning("%s HTTP %s: %s", provider, code, exc.response.text[:200])
+        except Exception as exc:  # bad JSON, schema mismatch, SDK errors (incl. anthropic connection errors)
+            if anthropic is not None and isinstance(exc, (anthropic.APIConnectionError,)):
+                _skip_until[provider] = time.monotonic() + _OFFLINE_BACKOFF_S
+            log.warning("%s call failed: %s", provider, str(exc)[:200])
+    return None
+
+
+def last_provider() -> str | None:
+    return getattr(_last_provider, "name", None)
 
 
 def _cache_path(kind: str, payload: dict):
-    blob = json.dumps({"kind": kind, "v": PROMPT_VERSION, "model": config.LLM_MODEL, **payload},
-                      sort_keys=True, ensure_ascii=False)
+    # Provider-independent on purpose (see module docstring).
+    blob = json.dumps({"kind": kind, "v": PROMPT_VERSION, **payload}, sort_keys=True, ensure_ascii=False)
     digest = hashlib.sha256(blob.encode()).hexdigest()[:32]
     return config.CACHE_DIR / "llm" / f"{kind}_{digest}.json"
 
@@ -87,7 +229,9 @@ def _cache_get(kind: str, payload: dict) -> dict | None:
     path = _cache_path(kind, payload)
     if path.exists():
         try:
-            return json.loads(path.read_text())
+            value = json.loads(path.read_text())
+            value.pop("_model", None)
+            return value
         except (OSError, json.JSONDecodeError):
             return None
     return None
@@ -97,40 +241,8 @@ def _cache_put(kind: str, payload: dict, value: dict) -> None:
     path = _cache_path(kind, payload)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1))
+    tmp.write_text(json.dumps({**value, "_model": last_provider()}, ensure_ascii=False, indent=1))
     tmp.replace(path)
-
-
-def _call(schema: type[BaseModel], system: str, user: str, max_tokens: int) -> BaseModel | None:
-    """One Claude call with structured output. Returns None on any failure (caller falls back)."""
-    global _offline_until
-    client = _get_client()
-    if client is None or time.monotonic() < _offline_until:
-        return None
-    try:
-        resp = client.messages.parse(
-            model=config.LLM_MODEL,
-            max_tokens=max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": user}],
-            output_format=schema,
-            output_config={"effort": "low"},  # latency matters more than deep reasoning here
-        )
-    except (anthropic.APIConnectionError, anthropic.APITimeoutError) as exc:
-        # Venue Wi-Fi is down: stop trying for a minute so payment checks stay fast.
-        _offline_until = time.monotonic() + _OFFLINE_BACKOFF_S
-        log.warning("LLM unreachable (%s); using fallbacks for %ss", type(exc).__name__, _OFFLINE_BACKOFF_S)
-        return None
-    except anthropic.APIStatusError as exc:
-        log.warning("LLM API error %s: %s", exc.status_code, exc)
-        return None
-    except Exception as exc:  # malformed output, SDK validation, anything else
-        log.warning("LLM call failed: %s", exc)
-        return None
-    if resp.stop_reason in ("refusal", "max_tokens"):
-        log.warning("LLM stop_reason=%s; falling back", resp.stop_reason)
-        return None
-    return resp.parsed_output
 
 
 # ---------- 1. classify_text ----------

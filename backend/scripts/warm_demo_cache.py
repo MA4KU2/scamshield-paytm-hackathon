@@ -4,7 +4,7 @@ Caches every LLM output (text verdict + warning) under cache/llm/ and generates 
 MP3s under app/static/audio/. Runs against a throwaway copy of the DB so the live
 /metrics counters stay clean.
 
-Usage: python scripts/warm_demo_cache.py      (needs internet + ANTHROPIC_API_KEY for LLM text)
+Usage: python scripts/warm_demo_cache.py      (needs internet + GROQ_API_KEY and/or OPENROUTER_API_KEY)
 """
 from __future__ import annotations
 
@@ -31,7 +31,8 @@ from scripts import seed_db  # noqa: E402
 def main() -> int:
     seed_db.main()
     live = llm.is_available()
-    print(f"\nLLM: {'ON (' + config.LLM_MODEL + ')' if live else 'OFF: no ANTHROPIC_API_KEY or LLM_DISABLED; caching templates only'}")
+    providers = [f"{p}:{llm.model_name(p)}" for p in llm.configured_providers()]
+    print(f"\nLLM: {'ON ' + ', '.join(providers) if live else 'OFF: no GROQ_API_KEY / OPENROUTER_API_KEY (or LLM_DISABLED); caching templates only'}")
     failures = 0
     with TestClient(app) as client:
         for lang in ("en", "hi", "mr"):

@@ -30,9 +30,10 @@ None of this data is used for marketing, credit decisions or profiling.
 
 ## Who sees the data
 
-- **Anthropic (Claude API)** receives the UPI note, shared message and payee name to classify scam text,
+- **The LLM provider** (Groq, or OpenRouter as a backup, which forwards to the model's host) receives the UPI note, shared message and payee name to classify scam text,
   and the victim's statement plus the transaction facts to draft a complaint. Nothing else, and no user id.
-  Responses are cached on our side so the same text is not sent twice.
+  Responses are cached on our side so the same text is not sent twice. Free tiers may have weaker
+  data-retention terms than paid plans: check each provider's policy before using real user data.
 - **Google Text-to-Speech (gTTS)** receives only the generic warning text, which contains no personal data.
 - No one else. Nothing is filed with NPCI, banks, the police or cybercrime.gov.in by this service.
 
