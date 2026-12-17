@@ -31,14 +31,15 @@ export function ScamShieldModal({
   onProceedAnyway,
   onReportFraud,
 }: ScamShieldModalProps) {
-  const [secondsLeft, setSecondsLeft] = useState<number>(result.cooloff_seconds || 30);
+  const [secondsLeft, setSecondsLeft] = useState<number>(result.cooloff_seconds);
   const [familyNotified, setFamilyNotified] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    setSecondsLeft(result.cooloff_seconds || 30);
+    setSecondsLeft(result.cooloff_seconds);
     setFamilyNotified(false);
-  }, [result]);
+    // Only a NEW payment check restarts the timer; switching language must not.
+  }, [result.transaction_id, result.cooloff_seconds]);
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -80,7 +81,7 @@ export function ScamShieldModal({
                 {result.decision.toUpperCase()} · {result.risk_score}/100
               </span>
               <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)' }}>
-                {result.scam_type} ({result.confidence}%)
+                {result.scam_type}{result.llm_used ? ' · AI read the text' : ''}
               </span>
             </div>
             <h2 id="scamshield-modal-title" style={{ fontSize: 'var(--text-xl)', color: 'var(--color-paytm-navy)' }}>
@@ -152,8 +153,13 @@ export function ScamShieldModal({
             </div>
           </div>
 
+          {result.warning_title[lang] && (
+            <p style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--color-paytm-navy)', marginBottom: '4px' }}>
+              {result.warning_title[lang]}
+            </p>
+          )}
           <p style={{ fontSize: 'var(--text-md)', lineHeight: 1.5, color: 'var(--color-ink)', marginBottom: '10px' }}>
-            {result.warning_text[lang]}
+            {result.warning_text[lang] ?? 'Loading warning in this language...'}
           </p>
 
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
@@ -162,10 +168,11 @@ export function ScamShieldModal({
           </div>
         </div>
 
+        {result.cooloff_seconds > 0 && (
         <div className="cooloff-box">
           <div>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--color-paytm-navy)' }}>
-              30-second cool-off timer
+              {result.cooloff_seconds}-second cool-off timer
             </div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
               {secondsLeft > 0
@@ -175,6 +182,7 @@ export function ScamShieldModal({
           </div>
           <div className="cooloff-timer">{secondsLeft}s</div>
         </div>
+        )}
 
         {familyNotified && (
           <div

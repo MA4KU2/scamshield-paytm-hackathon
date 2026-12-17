@@ -14,11 +14,10 @@ interface ComplaintTrackerProps {
 }
 
 const SAMPLE_STEPS = [
-  { label: 'Filed with reference NCRP-1930-SAMPLE', time: 'Sample', done: true },
-  { label: 'Device & call-state evidence attached', time: 'Sample', done: true },
-  { label: 'Beneficiary bank notified for VPA review', time: 'Sample', done: true },
-  { label: 'Payee VPA flagged in mule DB', time: 'Sample', done: true },
-  { label: '1930 portal status: Acknowledged (mock)', time: 'Sample', done: true },
+  { label: 'ScamShield drafts your complaint from the logged transaction', time: 'Step 1', done: false },
+  { label: 'Call 1930 (National Cybercrime Helpline) immediately', time: 'Step 2', done: false },
+  { label: 'Paste the draft at cybercrime.gov.in and submit it yourself', time: 'Step 3', done: false },
+  { label: 'Inform your bank to raise a dispute', time: 'Step 4', done: false },
 ];
 
 export function ComplaintTracker({
@@ -26,10 +25,10 @@ export function ComplaintTracker({
   prefill,
   onSubmitComplaint,
 }: ComplaintTrackerProps) {
-  const [txnId, setTxnId] = useState(prefill?.transaction_id ?? 'TXN-904218');
-  const [payeeUpi, setPayeeUpi] = useState(prefill?.payee_upi ?? 'cbi.verify.dept@okaxis');
-  const [amount, setAmount] = useState(String(prefill?.amount ?? 48500));
-  const [category, setCategory] = useState(prefill?.category ?? 'Digital Arrest Impersonation');
+  const [txnId, setTxnId] = useState(prefill?.transaction_id ?? '');
+  const [payeeUpi, setPayeeUpi] = useState(prefill?.payee_upi ?? '');
+  const [amount, setAmount] = useState(prefill ? String(prefill.amount) : '');
+  const [category, setCategory] = useState(prefill?.category ?? 'Digital arrest');
   const [lostMoney, setLostMoney] = useState(false);
   const [description, setDescription] = useState(
     'ScamShield blocked this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
@@ -51,7 +50,7 @@ export function ComplaintTracker({
     setLostMoney(lost);
     setDescription(
       lost
-        ? 'Money was debited from my account under call pressure. Requesting immediate 1930 cybercrime lien and bank freeze.'
+        ? 'Money was debited from my account under call pressure. Please help freeze the receiving account and recover the amount.'
         : 'ScamShield blocked this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
     );
   };
@@ -83,8 +82,10 @@ export function ComplaintTracker({
         category,
         lost_money: lostMoney,
         description: description.trim(),
-        evidence_summary: 'Captured call state, typing cadence, and 7-signal risk profile',
+        evidence_summary: 'Logged ScamShield check: risk score, reasons, payee and time',
       });
+    } catch (err) {
+      setErrorMsg((err as Error).message);
     } finally {
       setSubmitting(false);
     }
@@ -106,7 +107,7 @@ export function ComplaintTracker({
           </h2>
         </div>
         <p className="section-sub">
-          Submits complaint and device context evidence to the Fraud Agent for mock 1930 cybercrime filing.
+          The AI drafts your complaint from the logged transaction. ScamShield never files it for you: you submit it at cybercrime.gov.in or on 1930.
         </p>
 
         <form className="form-grid" onSubmit={handleSubmit} noValidate>
@@ -172,10 +173,12 @@ export function ComplaintTracker({
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
               >
-                <option>Digital Arrest Impersonation</option>
-                <option>OLX QR / Collect Trap</option>
-                <option>KYC Impersonation</option>
-                <option>Mule Network Payout</option>
+                <option>Digital arrest</option>
+                <option>Collect request scam</option>
+                <option>KYC scam</option>
+                <option>Fake customer care</option>
+                <option>Impersonation</option>
+                <option>Suspicious pattern</option>
               </select>
             </label>
           </div>
@@ -198,15 +201,15 @@ export function ComplaintTracker({
 
           <button type="submit" className="btn btn--navy btn--full" disabled={submitting}>
             <Send size={16} />
-            {submitting ? 'Filing with mock 1930 portal...' : 'File complaint & attach evidence'}
+            {submitting ? 'Drafting complaint...' : 'Draft complaint with evidence'}
           </button>
         </form>
       </section>
 
       <section className="stock">
-        <h2 className="section-title">After-fraud status tracker</h2>
+        <h2 className="section-title">Your complaint drafts</h2>
         <p className="section-sub">
-          Simulated status from mock 1930 portal.
+          Drafts only. Nothing is sent to 1930, the portal or any bank.
         </p>
 
         {complaints.length === 0 ? (
@@ -219,7 +222,7 @@ export function ComplaintTracker({
             }}
           >
             <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)', marginBottom: '10px' }}>
-              Sample 1930 filing timeline (submit a report on the left to create a live ticket)
+              How reporting works (draft a complaint on the left to start)
             </div>
             <div className="timeline-list">
               {SAMPLE_STEPS.map((step) => (
@@ -255,14 +258,14 @@ export function ComplaintTracker({
                 >
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--color-paytm-navy)' }}>
-                      {c.portal_ref_1930}
+                      Draft {c.complaint_id}
                     </div>
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
                       {c.payee_upi} · ₹{c.amount.toLocaleString('en-IN')} · {c.category}
                     </div>
                   </div>
                   <span className="timeline-badge timeline-badge--done">
-                    {c.lost_money ? 'Lien requested' : 'Prevented'}
+                    {c.lost_money ? 'Money lost' : 'Stopped in time'}
                   </span>
                 </div>
 
@@ -272,7 +275,7 @@ export function ComplaintTracker({
                       <span
                         className={`timeline-badge ${step.done ? 'timeline-badge--done' : ''}`}
                       >
-                        {step.done ? 'Done' : 'Queued'}
+                        {step.done ? 'Done' : 'To do'}
                       </span>
                       <div>
                         <div style={{ fontSize: 'var(--text-xs)', fontWeight: 500 }}>
@@ -296,7 +299,7 @@ export function ComplaintTracker({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                     <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)' }}>
-                      AI-drafted 1930 complaint
+                      AI-drafted complaint (copy and submit it yourself)
                     </span>
                     <button
                       type="button"

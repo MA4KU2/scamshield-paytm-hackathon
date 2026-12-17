@@ -1,407 +1,407 @@
-const API_BASE =
+// ScamShield API adapter.
+//
+// Talks to the real backend (docs/API_CONTRACT.md v1, prefix /api/v1) and converts its
+// responses into the shapes this UI already renders. The UI components stay unchanged in spirit;
+// all contract details live here.
+//
+// If the backend cannot be reached, checkPayment returns a clearly labelled local estimate
+// (source: 'mock'). Nothing else is faked: metrics and complaints come only from the backend.
+
+const API_ROOT =
   (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) ||
   'http://localhost:8000';
+const API = `${API_ROOT.replace(/\/$/, '')}/api/v1`;
 
-const TIMEOUT_MS = 2500;
+// The prototype has one signed-in demo user (seeded by backend/scripts/seed_db.py).
+export const DEMO_USER_ID = 'u_demo_1';
 
-export const DEMO_SCENARIOS = [
-  {
-    id: 'scam-digital-arrest',
-    label: 'Digital Arrest Call',
-    tag: '88 · Block',
-    mode: 'send',
-    payee_upi: 'cbi.verify.dept@okaxis',
-    payee_name: 'Inspector R. Deshmukh',
-    amount: 48500,
-    note: 'Case clearance security deposit',
-    call_state: 'unknown_call',
-    hour_of_day: 23,
-    typing_speed_ms: 85,
-  },
-  {
-    id: 'scam-olx-collect',
-    label: 'OLX QR Collect Trap',
-    tag: '97 · Block',
-    mode: 'collect',
-    payee_upi: 'army.canteen.sale99@ybl',
-    payee_name: 'Vikram Singh (Buyer)',
-    amount: 12000,
-    note: 'Receive advance for sofa set',
-    call_state: 'screen_share',
-    hour_of_day: 19,
-    typing_speed_ms: 95,
-  },
-  {
-    id: 'scam-kyc-warn',
-    label: 'KYC Update Urgency',
-    tag: '58 · Warn',
-    mode: 'send',
-    payee_upi: 'fastag.kyc.help@paytm',
-    payee_name: 'KYC Desk Support',
-    amount: 4999,
-    note: 'Account reactivation fee',
-    call_state: 'unknown_call',
-    hour_of_day: 21,
-    typing_speed_ms: 140,
-  },
-  {
-    id: 'normal-kirana',
-    label: 'Local Kirana Store',
-    tag: '12 · Pass',
-    mode: 'send',
-    payee_upi: 'sharma.kirana@paytm',
-    payee_name: 'Sharma General Store',
-    amount: 185,
-    note: 'Milk and groceries',
-    call_state: 'idle',
-    hour_of_day: 17,
-    typing_speed_ms: 260,
-  },
-];
+// The backend runs the ML model and, when there is text, an LLM; give it time to answer.
+const CHECK_TIMEOUT_MS = 12000;
+const DEFAULT_TIMEOUT_MS = 8000;
 
-export const INITIAL_METRICS = {
-  dataset_label: 'Simulated test run: 360 transactions (60 scam / 300 normal).',
-  false_positive_rate_pct: 1.7,
-  scam_catch_rate_pct: 95.0,
-  with_shield_per_1k: 0.8,
-  without_shield_per_1k: 16.7,
-  scams_caught: 57,
-  amount_protected_inr: 248500,
-  recent_decisions: [
-    {
-      transaction_id: 'TXN-884120',
-      timestamp: '16:40',
-      payee_upi: 'cbi.verify.dept@okaxis',
-      amount: 48500,
-      risk_score: 88,
-      decision: 'block',
-      mode: 'send',
-      why_flagged: 'Active unknown call + 32x usual ₹1,500 + impersonation VPA',
-      scam_type: 'Digital Arrest Impersonation',
-    },
-    {
-      transaction_id: 'TXN-884108',
-      timestamp: '16:36',
-      payee_upi: 'army.canteen.sale99@ybl',
-      amount: 12000,
-      risk_score: 97,
-      decision: 'block',
-      mode: 'collect',
-      why_flagged: 'Collect request on screen share + 8x usual ₹1,500 + mule VPA',
-      scam_type: 'OLX QR / Collect Trap',
-    },
-    {
-      transaction_id: 'TXN-884095',
-      timestamp: '16:32',
-      payee_upi: 'fastag.kyc.help@paytm',
-      amount: 4999,
-      risk_score: 58,
-      decision: 'warn',
-      mode: 'send',
-      why_flagged: 'Active unknown call + KYC keyword + 3.3x usual ₹1,500',
-      scam_type: 'KYC Impersonation',
-    },
-    {
-      transaction_id: 'TXN-884062',
-      timestamp: '16:25',
-      payee_upi: 'mule.payout.99@okicici',
-      amount: 19500,
-      risk_score: 79,
-      decision: 'block',
-      mode: 'send',
-      why_flagged: 'Mule payee fan-in (14 unrelated payers) + late hour',
-      scam_type: 'Mule Network Payout',
-    },
-    {
-      transaction_id: 'TXN-884041',
-      timestamp: '16:18',
-      payee_upi: 'sharma.kirana@paytm',
-      amount: 185,
-      risk_score: 12,
-      decision: 'pass',
-      mode: 'send',
-      why_flagged: 'Verified local merchant, no call, normal amount',
-      scam_type: 'Verified Merchant',
-    },
-  ],
+const SCAM_TYPE_LABEL = {
+  collect_request_scam: 'Collect request scam',
+  fake_customer_care: 'Fake customer care',
+  kyc_scam: 'KYC scam',
+  digital_arrest: 'Digital arrest',
+  impersonation: 'Impersonation',
+  none: 'No scam detected',
+  unknown: 'Suspicious pattern',
 };
 
-async function fetchWithTimeout(url, options = {}) {
+// Every reason code the backend can return, in display order.
+const SIGNALS = [
+  { key: 'ON_CALL', name: 'On an active call' },
+  { key: 'COLLECT_REQUEST', name: 'Collect request (money goes out)' },
+  { key: 'NEW_PAYEE', name: 'New payee' },
+  { key: 'HIGH_AMOUNT', name: 'Unusual amount' },
+  { key: 'RUSHED', name: 'Rushed confirmation' },
+  { key: 'ODD_HOUR', name: 'Late-night timing' },
+  { key: 'REPORTED_PAYEE', name: 'Payee reported by others' },
+  { key: 'MULE_ACCOUNT', name: 'Mule account (many victims)' },
+  { key: 'SCAM_TEXT', name: 'AI reading of the message text' },
+];
+
+const PASS_TEXT = {
+  en: 'Payment looks safe. No scam pattern found.',
+  hi: 'यह भुगतान सुरक्षित लगता है। कोई धोखाधड़ी का संकेत नहीं मिला।',
+  mr: 'हे पेमेंट सुरक्षित वाटते. फसवणुकीचा कोणताही संकेत आढळला नाही.',
+};
+
+class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function request(path, { method = 'GET', body, timeout = DEFAULT_TIMEOUT_MS } = {}) {
   const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const id = setTimeout(() => controller.abort(), timeout);
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const res = await fetch(`${API}${path}`, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = data && data.error ? data.error : { code: `HTTP_${res.status}`, message: res.statusText };
+      throw new ApiError(res.status, err.code, err.message);
+    }
+    return data;
   } finally {
     clearTimeout(id);
   }
 }
 
-function buildMockCheckResponse(req) {
-  const txnId = `TXN-${Date.now().toString().slice(-6)}`;
-  const upi = (req.payee_upi || '').toLowerCase();
-  const usual = 1500;
-  const ratio = Math.max(1, Math.round((req.amount || 0) / usual));
-  const amountContext =
-    req.amount > usual
-      ? `${ratio}x your usual ₹1,500 (₹${req.amount.toLocaleString('en-IN')})`
-      : `Within usual ₹1,500 spend (₹${req.amount.toLocaleString('en-IN')})`;
+// ---------- helpers ----------
+function pad(n) {
+  return String(n).padStart(2, '0');
+}
 
-  // Exact scenario matches for the 4 hackathon demos
-  if (upi.includes('cbi.verify.dept')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 88,
-      decision: 'block',
-      scam_type: 'Digital Arrest Impersonation',
-      confidence: 94,
-      top_reasons: [
-        'Unknown voice call active during high-value transfer',
-        amountContext,
-        'Impersonation VPA pattern (cbi.verify.dept)',
-      ],
-      warning_text: {
-        en: 'Stop! Police or CBI never demand money on a video or voice call to clear a case. Hang up immediately.',
-        hi: 'रुकिए! पुलिस या सीबीआई कभी भी केस खत्म करने के लिए कॉल पर पैसे नहीं मांगती। तुरंत कॉल काटें।',
-        mr: 'थांबा! पोलीस किंवा सीबीआय कधीही केस मिटवण्यासाठी कॉलवर पैसे मागत नाहीत. ताबडतोब कॉल बंद करा.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 28, detail: 'Unknown voice call active' },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 22, detail: 'Matches Digital Arrest / CBI impersonation' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 18, detail: amountContext },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 8, detail: 'Late-night pressure window (23:00)' },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 7, detail: 'Linked to 6 flagged accounts' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 0, detail: 'Outbound send flow' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 5, detail: `${req.context?.typing_speed_ms ?? 85} ms/key (rushed)` , minor: true },
-      ],
-      cooloff_seconds: 30,
-      source: 'mock',
-    };
-  }
+/** Local time in IST ISO format with the chosen hour (the demo controller simulates the clock). */
+function localTimeAtHour(hour) {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:${pad(d.getMinutes())}:00+05:30`;
+}
 
-  if (upi.includes('army.canteen.sale99') || (req.mode === 'collect' && req.context?.call_state === 'screen_share')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 97,
-      decision: 'block',
-      scam_type: 'OLX QR / Collect Trap',
-      confidence: 96,
-      top_reasons: [
-        'Incoming Collect Request (approving deducts money from you)',
-        'Screen sharing active during payment',
-        amountContext,
-      ],
-      warning_text: {
-        en: 'Scam alert! Approving a Collect Request or scanning a QR sends money OUT of your account—it never receives money.',
-        hi: 'सावधान! कलेक्ट रिक्वेस्ट स्वीकार करने से पैसे आपके खाते से कटते हैं, आते नहीं हैं। इसे तुरंत रद्द करें।',
-        mr: 'सावधान! कलेक्ट विनंती स्वीकारल्यास पैसे तुमच्या खात्यातून जातात, येत नाहीत. ही विनंती लगेच रद्द करा.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 32, detail: 'Screen share active during UPI flow' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 24, detail: 'Collect request deducts from your account' },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 18, detail: 'OLX / Army Canteen impersonation pattern' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 12, detail: amountContext },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 8, detail: 'Multiple buyers reported this VPA' },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 1, detail: 'Evening hours (19:00)' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 2, detail: `${req.context?.typing_speed_ms ?? 95} ms/key`, minor: true },
-      ],
-      cooloff_seconds: 30,
-      source: 'mock',
-    };
-  }
+function hourOf(isoTime) {
+  const m = /T(\d{2}):/.exec(isoTime || '');
+  return m ? Number(m[1]) : new Date().getHours();
+}
 
-  if (upi.includes('fastag.kyc.help')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 58,
-      decision: 'warn',
-      scam_type: 'KYC Impersonation',
-      confidence: 91,
-      top_reasons: [
-        'KYC / reactivation keyword while on an unknown call',
-        amountContext,
-        'Unverified support handle',
-      ],
-      warning_text: {
-        en: 'Caution: Banks and FASTag never ask for a fee to update KYC over a phone call. Verify inside the official app.',
-        hi: 'चेतावनी: बैंक या फास्टैग कभी भी केवाईसी अपडेट के लिए कॉल पर शुल्क नहीं मांगते। आधिकारिक ऐप में जांचें।',
-        mr: 'इशारा: बँक किंवा फास्टॅग केवायसी अपडेटसाठी कॉलवर कधीही शुल्क मागत नाहीत. अधिकृत अ‍ॅपमध्ये तपासा.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 24, detail: 'On unknown voice call' },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 18, detail: 'KYC / reactivation urgency keyword' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 10, detail: amountContext },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 3, detail: 'Evening window (21:00)' },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 1, detail: 'New unverified VPA' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 0, detail: 'Outbound send flow' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 2, detail: `${req.context?.typing_speed_ms ?? 140} ms/key`, minor: true },
-      ],
-      cooloff_seconds: 30,
-      source: 'mock',
-    };
-  }
+function absoluteAudio(url) {
+  if (!url) return undefined;
+  return /^https?:/.test(url) ? url : `${API_ROOT.replace(/\/$/, '')}${url}`;
+}
 
-  if (upi.includes('sharma.kirana')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 12,
-      decision: 'pass',
-      scam_type: 'Verified Merchant',
-      confidence: 98,
-      top_reasons: [
-        'Trusted local merchant history',
-        'No active call or screen share',
-        amountContext,
-      ],
-      warning_text: {
-        en: 'Payment verified safe. Low risk across all 7 fraud signals.',
-        hi: 'यह भुगतान सुरक्षित है। सभी 7 सुरक्षा संकेतों में जोखिम कम है।',
-        mr: 'हा व्यवहार सुरक्षित आहे. सर्व ७ सुरक्षा संकेतांमध्ये धोका कमी आहे.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 0, detail: 'No active call detected' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 0, detail: 'Outbound send flow' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 2, detail: amountContext },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 2, detail: 'Verified kirana merchant' },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 2, detail: 'Normal daytime hours' },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 3, detail: 'Normal merchant fan-in' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 3, detail: `${req.context?.typing_speed_ms ?? 260} ms/key`, minor: true },
-      ],
-      cooloff_seconds: 0,
-      source: 'mock',
-    };
-  }
-
-  // Dynamic fallback for custom edited inputs
-  const callScore =
-    req.context?.call_state === 'screen_share'
-      ? 32
-      : req.context?.call_state === 'unknown_call'
-      ? 24
-      : 0;
-  const collectScore = req.mode === 'collect' ? 20 : 0;
-  const amountScore = req.amount >= 25000 ? 18 : req.amount >= 4000 ? 10 : 2;
-  const suspicious = /(kyc|verify|cbi|police|case|clearance|reactivat|lottery|refund|army|receive|mule)/i.test(
-    `${req.payee_upi} ${req.payee_name} ${req.note}`
-  );
-  const repScore = suspicious ? 20 : 2;
-  const late = (req.context?.hour_of_day ?? 14) >= 22 || (req.context?.hour_of_day ?? 14) <= 5;
-  const timeScore = late ? 8 : 2;
-  const muleScore = upi.includes('99') || upi.includes('mule') ? 9 : 1;
-  const speedScore = (req.context?.typing_speed_ms ?? 200) < 120 ? 5 : 2;
-
-  const risk_score = Math.min(
-    100,
-    callScore + collectScore + amountScore + repScore + timeScore + muleScore + speedScore
-  );
-  const decision = risk_score > 70 ? 'block' : risk_score >= 40 ? 'warn' : 'pass';
-
+/** UI request -> contract request. */
+function toContractRequest(payload, lang) {
+  if (payload.contract) return { ...payload.contract, user_id: DEMO_USER_ID, language: lang };
+  const ctx = payload.context || {};
   return {
-    transaction_id: txnId,
-    risk_score,
-    decision,
-    scam_type:
-      decision === 'block'
-        ? 'High-Risk Social Engineering'
-        : decision === 'warn'
-        ? 'Suspicious Payment Pattern'
-        : 'Normal Transfer',
-    confidence: decision === 'block' ? 92 : decision === 'warn' ? 84 : 95,
-    top_reasons: [
-      callScore > 0 ? 'Active call or screen share detected' : 'No active call detected',
-      amountContext,
-      collectScore > 0 ? 'Incoming collect request' : 'Standard outbound transfer',
-    ],
-    warning_text:
-      decision === 'pass'
-        ? {
-            en: 'Payment verified safe. Low risk across all 7 fraud signals.',
-            hi: 'यह भुगतान सुरक्षित है। सभी 7 सुरक्षा संकेतों में जोखिम कम है।',
-            mr: 'हा व्यवहार सुरक्षित आहे. सर्व ७ सुरक्षा संकेतांमध्ये धोका कमी आहे.',
-          }
-        : {
-            en: `High risk (${risk_score}/100): Do not pay or approve collect requests under call pressure.`,
-            hi: `सावधान (${risk_score}/100): कॉल पर किसी के कहने पर पैसे न भेजें और न ही कलेक्ट रिक्वेस्ट स्वीकार करें।`,
-            mr: `सावधान (${risk_score}/100): कॉलवर कोणाच्याही सांगण्यावरून पैसे पाठवू नका किंवा कलेक्ट विनंती स्वीकारू नका.`,
-          },
-    signals: [
-      { key: 'call_state', name: 'Active call & screen share', score: callScore, detail: req.context?.call_state || 'idle' },
-      { key: 'collect_request_risk', name: 'Collect request direction', score: collectScore, detail: req.mode === 'collect' ? 'Collect request' : 'Outbound send' },
-      { key: 'amount_anomaly', name: 'Amount anomaly', score: amountScore, detail: amountContext },
-      { key: 'payee_reputation', name: 'Payee & intent reputation', score: repScore, detail: suspicious ? 'Suspicious keywords matched' : 'No prior flags' },
-      { key: 'time_of_day', name: 'Time-of-day risk', score: timeScore, detail: `Hour ${req.context?.hour_of_day ?? 14}:00` },
-      { key: 'mule_network_score', name: 'Mule graph fan-in', score: muleScore, detail: muleScore > 5 ? 'High fan-in VPA' : 'Normal' },
-      { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: speedScore, detail: `${req.context?.typing_speed_ms ?? 200} ms/key`, minor: true },
-    ],
-    cooloff_seconds: decision === 'pass' ? 0 : 30,
-    source: 'mock',
+    user_id: DEMO_USER_ID,
+    payee_vpa: payload.payee_upi,
+    payee_name: payload.payee_name || null,
+    amount: Number(payload.amount) || 0,
+    txn_type: payload.mode,
+    note: payload.note ? payload.note : null,
+    shared_message: payload.shared_message ? payload.shared_message : null,
+    context: {
+      on_active_call: ctx.call_state && ctx.call_state !== 'idle',
+      local_time: localTimeAtHour(ctx.hour_of_day ?? new Date().getHours()),
+      time_to_confirm_ms: ctx.time_to_confirm_ms ?? null,
+    },
+    language: lang,
   };
 }
 
-export async function checkPayment(payload) {
+/** Contract response -> UI PaymentCheckResponse. */
+function fromContractResponse(data, lang, contractRequest) {
+  const decision = data.decision === 'hard_stop' ? 'block' : data.decision;
+  const byCode = Object.fromEntries((data.reasons || []).map((r) => [r.code, r]));
+  const warning_text = {};
+  const audio_urls = {};
+  if (data.warning) {
+    warning_text[lang] = data.warning.message;
+    audio_urls[lang] = absoluteAudio(data.warning.audio_url);
+  } else {
+    Object.assign(warning_text, PASS_TEXT);
+  }
+  return {
+    transaction_id: data.txn_id,
+    risk_score: data.risk_score,
+    decision,
+    scam_type: SCAM_TYPE_LABEL[data.scam_type] || data.scam_type,
+    scam_type_code: data.scam_type,
+    warning_title: data.warning ? { [lang]: data.warning.title } : {},
+    top_reasons: (data.reasons || []).map((r) => r.label),
+    warning_text,
+    audio_urls,
+    signals: SIGNALS.map((s) => ({
+      key: s.key,
+      name: s.name,
+      score: byCode[s.key] ? Math.round(byCode[s.key].weight * 100) : 0,
+      detail: byCode[s.key] ? byCode[s.key].label : 'Not a factor',
+    })),
+    cooloff_seconds: data.cooloff_seconds,
+    llm_used: data.llm_used,
+    latency_ms: data.latency_ms,
+    source: 'fastapi',
+    _request: contractRequest,
+  };
+}
+
+/** Clearly labelled local estimate, used ONLY when the backend is unreachable. */
+function offlineEstimate(payload) {
+  const ctx = payload.context || {};
+  let score = 0;
+  if (ctx.call_state && ctx.call_state !== 'idle') score += 30;
+  if (payload.mode === 'collect') score += 25;
+  if (Number(payload.amount) >= 10000) score += 20;
+  const hour = ctx.hour_of_day ?? 12;
+  if (hour >= 23 || hour < 5) score += 10;
+  if (/(kyc|refund|cbi|police|arrest|warrant|lottery|receive|customer care)/i.test(`${payload.note} ${payload.payee_name}`)) score += 25;
+  score = Math.min(100, score);
+  const decision = score > 70 ? 'block' : score >= 40 ? 'warn' : 'pass';
+  const msg = {
+    en: 'ScamShield server is not reachable. This is a rough local estimate only. Do not enter your PIN if anyone is pressuring you.',
+    hi: 'ScamShield सर्वर से संपर्क नहीं हो पा रहा। यह केवल एक अनुमान है। अगर कोई दबाव डाल रहा है तो PIN न डालें।',
+    mr: 'ScamShield सर्व्हरशी संपर्क होत नाही. हा फक्त अंदाज आहे. कोणी दबाव टाकत असेल तर PIN टाकू नका.',
+  };
+  return {
+    transaction_id: `offline-${Date.now()}`,
+    risk_score: score,
+    decision,
+    scam_type: 'Offline estimate (server not reachable)',
+    scam_type_code: 'unknown',
+    warning_title: {},
+    top_reasons: ['Server not reachable: local estimate'],
+    warning_text: decision === 'pass' ? { ...PASS_TEXT } : msg,
+    audio_urls: {},
+    signals: [],
+    cooloff_seconds: decision === 'block' ? 30 : 0,
+    llm_used: false,
+    latency_ms: 0,
+    source: 'mock',
+    _request: null,
+  };
+}
+
+// ---------- demo scenarios ----------
+function scenarioFromContract(item) {
+  const p = item.payload;
+  const tag = { hard_stop: 'Expected: hard stop', warn: 'Expected: warn', pass: 'Expected: pass' };
+  return {
+    id: item.id,
+    label: item.title,
+    description: item.description,
+    tag: tag[item.expected_decision] || item.expected_decision,
+    mode: p.txn_type,
+    payee_upi: p.payee_vpa,
+    payee_name: p.payee_name || '',
+    amount: p.amount,
+    note: p.note || '',
+    shared_message: p.shared_message || '',
+    call_state: p.context.on_active_call ? 'unknown_call' : 'idle',
+    hour_of_day: hourOf(p.context.local_time),
+    typing_speed_ms: 0,
+    time_to_confirm_ms: p.context.time_to_confirm_ms,
+    contract: p,
+  };
+}
+
+// Mirror of backend/app/demo_data.py so the chips render before the server answers.
+// loadDemoScenarios() replaces these with the server's copy.
+const STATIC_SCENARIOS = [
+  {
+    id: 'collect_kyc', title: 'KYC refund collect request', expected_decision: 'hard_stop',
+    description: 'Caller says KYC is expiring; sends a collect request disguised as a refund.',
+    payload: {
+      user_id: DEMO_USER_ID, payee_vpa: 'kycrefund@okaxis', payee_name: 'KYC Support Desk', amount: 4999.0,
+      txn_type: 'collect', note: 'KYC refund - enter PIN to receive',
+      shared_message: 'Dear customer your KYC is expiring today. Accept the request to get refund.',
+      context: { on_active_call: true, local_time: '2026-12-20T02:14:00+05:30', time_to_confirm_ms: 3200 }, language: 'hi',
+    },
+  },
+  {
+    id: 'fake_customer_care', title: "Fake customer care 'service charge'", expected_decision: 'hard_stop',
+    description: 'User searched for a helpline, a fake agent on the call asks for a Rs 4,999 service charge to a mule account.',
+    payload: {
+      user_id: DEMO_USER_ID, payee_vpa: 'custcare.refunds@ybl', payee_name: 'Customer Care Helpdesk', amount: 4999.0,
+      txn_type: 'send', note: 'service charge for refund processing', shared_message: null,
+      context: { on_active_call: true, local_time: '2026-12-20T14:10:00+05:30', time_to_confirm_ms: 2800 }, language: 'en',
+    },
+  },
+  {
+    id: 'digital_arrest', title: 'Digital arrest: Rs 48,000 at 1:30 AM', expected_decision: 'hard_stop',
+    description: "Caller posing as CBI says an arrest warrant is pending and demands a 'verification deposit'.",
+    payload: {
+      user_id: DEMO_USER_ID, payee_vpa: 'cbi.verify.cell@okicici', payee_name: 'CBI Verification Cell', amount: 48000.0,
+      txn_type: 'send', note: 'security deposit',
+      shared_message: 'This is CBI Cyber Cell. An arrest warrant has been issued in your name in a money laundering case. Stay on the video call and transfer the verification amount immediately or police will arrive. Do not tell anyone.',
+      context: { on_active_call: true, local_time: '2026-12-20T01:30:00+05:30', time_to_confirm_ms: 4100 }, language: 'mr',
+    },
+  },
+  {
+    id: 'normal_kirana', title: 'Rs 230 at the local kirana', expected_decision: 'pass',
+    description: 'Daytime payment to the neighbourhood store the user pays every week.',
+    payload: {
+      user_id: DEMO_USER_ID, payee_vpa: 'sharmakirana@paytm', payee_name: 'Sharma Kirana Store', amount: 230.0,
+      txn_type: 'send', note: null, shared_message: null,
+      context: { on_active_call: false, local_time: '2026-12-20T11:30:00+05:30', time_to_confirm_ms: 14500 }, language: 'en',
+    },
+  },
+];
+
+export const DEMO_SCENARIOS = STATIC_SCENARIOS.map(scenarioFromContract);
+
+export async function loadDemoScenarios() {
   try {
-    const data = await fetchWithTimeout(`${API_BASE}/check-payment`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    return { ...data, source: 'fastapi' };
+    const data = await request('/demo/scenarios');
+    return data.items.map(scenarioFromContract);
   } catch {
-    return buildMockCheckResponse(payload);
+    return DEMO_SCENARIOS;
   }
 }
 
-export async function getMetrics(localFallback) {
+// ---------- payment check ----------
+export async function checkPayment(payload, lang = 'en') {
+  const contractRequest = toContractRequest(payload, lang);
   try {
-    const data = await fetchWithTimeout(`${API_BASE}/metrics`);
-    return data;
-  } catch {
-    return localFallback || INITIAL_METRICS;
+    const data = await request('/check-payment', { method: 'POST', body: contractRequest, timeout: CHECK_TIMEOUT_MS });
+    return fromContractResponse(data, lang, contractRequest);
+  } catch (err) {
+    if (err instanceof ApiError && err.status < 500) throw err; // a real validation error: show it
+    return offlineEstimate(payload);
   }
 }
 
-export async function submitComplaint(payload) {
+const languageRequests = new Map();
+
+/** Make sure `result` has the warning in `lang`; asks the backend for that language if needed.
+ *  Note: this is a second /check-payment call, so the backend logs one extra check. */
+export async function ensureLanguage(result, lang) {
+  if (!result || result.decision === 'pass' || result.warning_text[lang] || !result._request) return result;
+  const key = `${result.transaction_id}:${lang}`;
+  if (!languageRequests.has(key)) {
+    languageRequests.set(
+      key,
+      request('/check-payment', {
+        method: 'POST',
+        body: { ...result._request, language: lang },
+        timeout: CHECK_TIMEOUT_MS,
+      }).catch(() => null)
+    );
+  }
+  const data = await languageRequests.get(key);
+  if (!data || !data.warning) return result;
+  return {
+    ...result,
+    warning_text: { ...result.warning_text, [lang]: data.warning.message },
+    warning_title: { ...result.warning_title, [lang]: data.warning.title },
+    audio_urls: { ...result.audio_urls, [lang]: absoluteAudio(data.warning.audio_url) },
+    top_reasons: (data.reasons || []).map((r) => r.label),
+  };
+}
+
+function isBackendTxn(txnId) {
+  return typeof txnId === 'string' && txnId.startsWith('t_');
+}
+
+export async function recordAction(txnId, action) {
+  if (!isBackendTxn(txnId)) return;
   try {
-    const data = await fetchWithTimeout(`${API_BASE}/complaint`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    return data;
+    await request(`/payments/${encodeURIComponent(txnId)}/action`, { method: 'POST', body: { action } });
   } catch {
-    const now = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-    const suffix = Math.floor(100000 + Math.random() * 900000);
-    const statusText = payload.lost_money
-      ? 'Funds debited — bank lien & freeze requested'
-      : 'Prevented by ScamShield — zero financial loss, VPA reported';
+    /* best effort: the user's choice still stands in the UI */
+  }
+}
 
-    const aiDraft = `To Cybercrime Helpline 1930 / NCRP,\nI am reporting a ${payload.category} incident involving UPI ID ${payload.payee_upi} for ₹${Number(
-      payload.amount
-    ).toLocaleString('en-IN')} (Txn: ${payload.transaction_id}). ${
-      payload.lost_money
-        ? 'Money was debited from my account; please initiate an immediate bank lien.'
-        : 'The transfer was blocked in time by ScamShield, so no money was lost, but this VPA is actively targeting victims.'
-    } Details: ${payload.description}`;
+export async function sendFeedback(txnId, outcome) {
+  if (!isBackendTxn(txnId)) return;
+  try {
+    await request('/feedback', { method: 'POST', body: { txn_id: txnId, outcome } });
+  } catch {
+    /* best effort */
+  }
+}
 
+// ---------- metrics ----------
+export const INITIAL_METRICS = {
+  dataset_label: 'Loading model metrics from the ScamShield server...',
+  false_positive_rate_pct: null,
+  scam_catch_rate_pct: null,
+  precision_pct: null,
+  live: null,
+  scams_caught: 0,
+  amount_protected_inr: 0,
+  recent_decisions: [],
+};
+
+/** Model metrics + live counters from the backend, merged with this session's local decision log. */
+export async function getMetrics(local) {
+  const base = local || INITIAL_METRICS;
+  try {
+    const m = await request('/metrics');
+    const live = m.live;
     return {
-      complaint_id: `CMP-${suffix}`,
-      portal_ref_1930: `NCRP-1930-${suffix}`,
-      transaction_id: payload.transaction_id,
-      payee_upi: payload.payee_upi,
-      amount: payload.amount,
-      category: payload.category,
-      lost_money: payload.lost_money,
-      status: statusText,
-      filed_at: now,
-      ai_draft: aiDraft,
-      steps: [
-        { label: `Filed with reference NCRP-1930-${suffix}`, time: now, done: true },
-        { label: 'Device & call-state evidence attached', time: now, done: true },
-        { label: 'Beneficiary bank notified for VPA review', time: now, done: true },
-        { label: `Payee ${payload.payee_upi} flagged in mule DB`, time: now, done: true },
-        { label: '1930 portal status: Acknowledged (mock)', time: 'Queued', done: true },
-      ],
+      ...base,
+      dataset_label:
+        `Model metrics from a held-out synthetic test set of ${m.model.test_set_size.toLocaleString('en-IN')} transactions ` +
+        `(warn ≥ ${m.model.thresholds.warn}, hard stop > ${m.model.thresholds.hard_stop}). ` +
+        `Live: ${live.total_checks} checks, ${live.by_decision.hard_stop} hard stops, ${live.by_decision.warn} warnings, ` +
+        `${live.cancelled_after_warning} cancelled after a warning, ${m.mule_accounts_flagged} mule accounts flagged, ` +
+        `AI text check on ${Math.round(live.llm_call_rate * 100)}% of checks, avg ${live.avg_latency_ms} ms.`,
+      scam_catch_rate_pct: m.model.catch_rate * 100,
+      false_positive_rate_pct: m.model.false_positive_rate * 100,
+      precision_pct: m.model.precision * 100,
+      live,
+      mule_accounts_flagged: m.mule_accounts_flagged,
     };
+  } catch {
+    return { ...base, dataset_label: 'ScamShield server not reachable: model metrics unavailable.' };
+  }
+}
+
+// ---------- complaints ----------
+function fromContractComplaint(c, extra = {}) {
+  const created = new Date(c.created_at);
+  return {
+    complaint_id: c.complaint_id,
+    transaction_id: c.evidence.txn_id,
+    payee_upi: c.evidence.payee_vpa,
+    amount: c.evidence.amount,
+    category: extra.category || SCAM_TYPE_LABEL[c.evidence.scam_type] || c.evidence.scam_type,
+    lost_money: Boolean(extra.lost_money),
+    status: 'Draft: not filed yet. Submit it yourself.',
+    filed_at: created.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+    ai_draft: c.draft_text,
+    evidence: c.evidence,
+    steps: c.next_steps.map((label) => ({ label, time: 'Your next step', done: false })),
+  };
+}
+
+/** Creates a complaint DRAFT on the backend. Nothing is filed with 1930, the portal or any bank. */
+export async function submitComplaint(payload, lang = 'en') {
+  const statement = payload.lost_money
+    ? `${payload.description} (Money was debited from my account.)`
+    : payload.description;
+  try {
+    const c = await request('/complaints', {
+      method: 'POST',
+      body: { txn_id: payload.transaction_id, victim_statement: statement, language: lang },
+      timeout: CHECK_TIMEOUT_MS,
+    });
+    return fromContractComplaint(c, payload);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'TXN_NOT_FOUND') {
+      throw new Error('This transaction ID is not known to ScamShield. Run a payment check first, then report it.');
+    }
+    if (err instanceof ApiError) throw new Error(err.message);
+    throw new Error('ScamShield server not reachable. Try again in a moment.');
   }
 }

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { RefreshCw, RotateCcw } from 'lucide-react';
 import type { DecisionLogItem, MetricsResponse } from '../types/scamshield';
 
+const pct = (v: number | null) => (v === null || v === undefined ? '—' : `${v.toFixed(1)}%`);
+
 interface MetricsDashboardProps {
   metrics: MetricsResponse;
   onRefresh: () => Promise<void>;
@@ -61,20 +63,18 @@ export function MetricsDashboard({
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-card__label">Scam catch rate</div>
-          <div className="kpi-card__value">{metrics.scam_catch_rate_pct.toFixed(1)}%</div>
+          <div className="kpi-card__value">{pct(metrics.scam_catch_rate_pct)}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-card__label">False-positive rate</div>
-          <div className="kpi-card__value">{metrics.false_positive_rate_pct.toFixed(1)}%</div>
+          <div className="kpi-card__value">{pct(metrics.false_positive_rate_pct)}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-card__label">With-shield vs without</div>
-          <div className="kpi-card__value" style={{ fontSize: 'var(--text-lg)' }}>
-            {metrics.with_shield_per_1k} vs {metrics.without_shield_per_1k} / 1k
-          </div>
+          <div className="kpi-card__label">Precision (flagged that were scams)</div>
+          <div className="kpi-card__value">{pct(metrics.precision_pct)}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-card__label">Amount protected ({metrics.scams_caught} caught)</div>
+          <div className="kpi-card__label">Amount protected this session ({metrics.scams_caught} stopped)</div>
           <div className="kpi-card__value">
             ₹{metrics.amount_protected_inr.toLocaleString('en-IN')}
           </div>
@@ -84,7 +84,7 @@ export function MetricsDashboard({
       <section className="stock">
         <h3 className="section-title">Recent decision log</h3>
         <p className="section-sub">
-          Boundary rule: &gt;70 block | 40–70 warn | &lt;40 pass. Auto-updates when you run scenarios.
+          Bands: &gt;70 hard stop | 40–70 warn | &lt;40 pass. This browser session's checks.
         </p>
 
         <div className="data-table-wrap">

@@ -11,6 +11,8 @@ export interface PaymentContext {
   timestamp: string;
   hour_of_day: number;
   typing_speed_ms: number;
+  /** ms from the payment screen opening to the user tapping Pay (scored as "rushed") */
+  time_to_confirm_ms?: number;
 }
 
 export interface PaymentCheckRequest {
@@ -19,7 +21,10 @@ export interface PaymentCheckRequest {
   payee_name: string;
   amount: number;
   note: string;
+  shared_message?: string;
   context: PaymentContext;
+  /** Exact backend request for a demo scenario (keeps demo results deterministic). */
+  contract?: Record<string, unknown>;
 }
 
 export interface SignalDetail {
@@ -34,21 +39,31 @@ export interface PaymentCheckResponse {
   transaction_id: string;
   risk_score: number;
   decision: DecisionBand;
+  /** Human label, e.g. "KYC scam" */
   scam_type: string;
-  confidence: number;
+  /** Contract enum, e.g. "kyc_scam" */
+  scam_type_code: string;
   top_reasons: string[];
-  warning_text: Record<VoiceLang, string>;
+  /** Warning text per language; filled on demand (see ensureLanguage). */
+  warning_text: Partial<Record<VoiceLang, string>>;
+  warning_title: Partial<Record<VoiceLang, string>>;
+  audio_urls: Partial<Record<VoiceLang, string | undefined>>;
   signals: SignalDetail[];
-  audio_url?: string;
-  audio_base64?: string;
   cooloff_seconds: number;
+  llm_used: boolean;
+  latency_ms: number;
   source: 'fastapi' | 'mock';
+  _request: Record<string, unknown> | null;
 }
 
 export interface DemoScenario {
   id: string;
   label: string;
+  description?: string;
   tag: string;
+  shared_message?: string;
+  time_to_confirm_ms?: number;
+  contract?: Record<string, unknown>;
   mode: PaymentMode;
   payee_upi: string;
   payee_name: string;
@@ -71,7 +86,6 @@ export interface ComplaintRequest {
 
 export interface ComplaintRecord {
   complaint_id: string;
-  portal_ref_1930: string;
   transaction_id: string;
   payee_upi: string;
   amount: number;
@@ -80,6 +94,7 @@ export interface ComplaintRecord {
   status: string;
   filed_at: string;
   ai_draft: string;
+  evidence?: Record<string, unknown>;
   steps: { label: string; time: string; done: boolean }[];
 }
 
@@ -95,12 +110,24 @@ export interface DecisionLogItem {
   scam_type: string;
 }
 
+export interface LiveMetrics {
+  total_checks: number;
+  by_decision: { pass: number; warn: number; hard_stop: number };
+  cancelled_after_warning: number;
+  proceeded_after_warning: number;
+  avg_latency_ms: number;
+  llm_call_rate: number;
+}
+
 export interface MetricsResponse {
   dataset_label: string;
-  false_positive_rate_pct: number;
-  scam_catch_rate_pct: number;
-  with_shield_per_1k: number;
-  without_shield_per_1k: number;
+  /** From the backend's held-out test set; null until loaded. */
+  false_positive_rate_pct: number | null;
+  scam_catch_rate_pct: number | null;
+  precision_pct: number | null;
+  live: LiveMetrics | null;
+  mule_accounts_flagged?: number;
+  /** This browser session only. */
   scams_caught: number;
   amount_protected_inr: number;
   recent_decisions: DecisionLogItem[];
