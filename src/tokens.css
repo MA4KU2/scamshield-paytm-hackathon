@@ -15,8 +15,8 @@
   --color-paytm-bg: #f5f7fa;
   --color-paytm-surface: #ffffff;
 
-  --color-error: #dc2626; --color-warn: #d97706; --color-success: #16a34a;
-  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --color-error: #dc2626; --color-warn: #b45309; --color-success: #15803d;
+  --container: 1100px; --gutter: 48px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
 
   --color-paper: var(--color-paytm-bg);
