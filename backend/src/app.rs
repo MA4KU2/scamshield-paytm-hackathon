@@ -2,7 +2,9 @@ use std::fs;
 use std::sync::Arc;
 
 use axum::{
-    http::{header::HeaderValue, Method, StatusCode},
+    extract::{Path as AxumPath, State},
+    http::{header, header::HeaderValue, Method, StatusCode},
+    response::IntoResponse,
     routing::{get, post},
     Router,
 };
@@ -53,6 +55,27 @@ async fn api_method_not_allowed() -> ApiError {
         "METHOD_NOT_ALLOWED",
         "Method Not Allowed",
     )
+}
+
+async fn serve_audio_file(
+    State(state): State<AppState>,
+    AxumPath(filename): AxumPath<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        return Err(ApiError::not_found("NOT_FOUND", "Not found"));
+    }
+    let Some(path) = state.tts.find_existing(&filename) else {
+        return Err(ApiError::not_found("NOT_FOUND", "Audio file not found"));
+    };
+    let bytes = fs::read(&path).map_err(|_| ApiError::not_found("NOT_FOUND", "Audio file not found"))?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "audio/mpeg"),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+        ],
+        bytes,
+    ))
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -121,6 +144,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let mut router = Router::new()
         .nest("/api/v1", api_router)
+        .route("/static/audio/{filename}", get(serve_audio_file))
         .nest_service("/static", static_service);
 
     if let Some(dist_dir) = &state.config.frontend_dist {

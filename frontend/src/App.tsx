@@ -31,6 +31,7 @@ import {
   submitComplaint,
   submitFeedback,
 } from './lib/api.js';
+import { UI_STRINGS } from './lib/i18n';
 import type {
   CallState,
   ComplaintRecord,
@@ -44,6 +45,9 @@ import type {
 } from './types/scamshield';
 
 type ActiveTab = 'pay' | 'complaints' | 'metrics';
+
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
@@ -62,17 +66,17 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('pay');
   const [lang, setLang] = useState<VoiceLang>('en');
   const [isMuted, setIsMuted] = useState(false);
+  const [audioStatus, setAudioStatus] = useState<'idle' | 'playing' | 'blocked'>('idle');
 
   const [scenarios, setScenarios] = useState<DemoScenario[]>(DEMO_SCENARIOS as DemoScenario[]);
 
-  // First-launch DPDP consent state
   const [consentDecision, setConsentDecision] = useState<'pending' | 'allowed' | 'declined'>(() => {
     const saved = sessionStorage.getItem('scamshield_dpdp_consent');
     if (saved === 'allowed' || saved === 'declined') return saved;
     return 'pending';
   });
 
-  // Payment UI state (defaults to normal_kirana scenario)
+  // Payment UI state
   const [mode, setMode] = useState<PaymentMode>('send');
   const [payeeUpi, setPayeeUpi] = useState('sharmakirana@paytm');
   const [payeeName, setPayeeName] = useState('Sharma Kirana Store');
@@ -114,13 +118,48 @@ export function App() {
   } | null>(null);
   const [metrics, setMetrics] = useState<MetricsResponse>(INITIAL_METRICS as MetricsResponse);
 
+  const t = UI_STRINGS[lang];
+
+  const ensureAudioElement = useCallback(() => {
+    if (!activeAudioRef.current) {
+      activeAudioRef.current = new Audio();
+      activeAudioRef.current.preload = 'auto';
+    }
+    return activeAudioRef.current;
+  }, []);
+
+  // Synchronously unlocks audio playback during the user's tap/submit gesture
+  // so post-await audio.play() is allowed by Chrome/Safari autoplay policies.
+  const primeAudioOnGesture = useCallback(() => {
+    if (isMuted) return;
+    const audio = ensureAudioElement();
+    audio.muted = true;
+    audio.src = SILENT_WAV_DATA_URI;
+    audio
+      .play()
+      .then(() => {
+        audio.pause();
+        audio.muted = false;
+      })
+      .catch(() => {
+        audio.muted = false;
+      });
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+    }
+  }, [ensureAudioElement, isMuted]);
+
   const stopAllAudio = useCallback(() => {
-    window.speechSynthesis?.cancel();
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
     if (activeAudioRef.current) {
+      activeAudioRef.current.onended = null;
+      activeAudioRef.current.onerror = null;
       activeAudioRef.current.pause();
       activeAudioRef.current.currentTime = 0;
-      activeAudioRef.current = null;
     }
+    setAudioStatus('idle');
   }, []);
 
   useEffect(() => {
@@ -153,39 +192,73 @@ export function App() {
     });
   }, []);
 
+  const speakWithSpeechSynthesis = useCallback(
+    (res: PaymentCheckResponse, targetLang: VoiceLang) => {
+      if (!('speechSynthesis' in window)) {
+        setAudioStatus('blocked');
+        return;
+      }
+      const text =
+        res.warning_text[targetLang] ||
+        res.warning_text.en ||
+        res.warning_text.hi ||
+        res.warning_text.mr ||
+        '';
+      if (!text) return;
+
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      const bcp47 = targetLang === 'hi' ? 'hi-IN' : targetLang === 'mr' ? 'mr-IN' : 'en-IN';
+      utter.lang = bcp47;
+      utter.rate = 0.95;
+
+      const voices = window.speechSynthesis.getVoices();
+      const matchedVoice =
+        voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(targetLang)) ||
+        (targetLang === 'mr'
+          ? voices.find((v) => v.lang.toLowerCase().startsWith('hi'))
+          : undefined);
+      if (matchedVoice) {
+        utter.voice = matchedVoice;
+      }
+
+      utter.onstart = () => setAudioStatus('playing');
+      utter.onend = () => setAudioStatus('idle');
+      utter.onerror = () => setAudioStatus('blocked');
+      setAudioStatus('playing');
+      window.speechSynthesis.speak(utter);
+    },
+    []
+  );
+
   const speakWarning = useCallback(
     (res: PaymentCheckResponse, targetLang: VoiceLang) => {
       stopAllAudio();
       if (isMuted) return;
+
       const audioUrl = res.audio_urls?.[targetLang] ?? res.audio_url;
       if (audioUrl || res.audio_base64) {
         const src = audioUrl || `data:audio/mp3;base64,${res.audio_base64}`;
-        const audio = new Audio(src);
-        activeAudioRef.current = audio;
-        audio.play().catch(() => {
-          // Fallback to speechSynthesis if autoplay/audio fails
-          if ('speechSynthesis' in window) {
-            const text = res.warning_text[targetLang] || res.warning_text.en || '';
-            if (text) {
-              const utter = new SpeechSynthesisUtterance(text);
-              utter.lang = targetLang === 'hi' ? 'hi-IN' : targetLang === 'mr' ? 'mr-IN' : 'en-IN';
-              utter.rate = 0.95;
-              window.speechSynthesis.speak(utter);
-            }
-          }
-        });
+        const audio = ensureAudioElement();
+        audio.muted = false;
+        audio.src = src;
+        audio.onended = () => setAudioStatus('idle');
+        audio.onerror = () => speakWithSpeechSynthesis(res, targetLang);
+        setAudioStatus('playing');
+        audio.load();
+        const playPromise = audio.play();
+        if (playPromise) {
+          playPromise.catch(() => {
+            speakWithSpeechSynthesis(res, targetLang);
+          });
+        }
         return;
       }
-      if ('speechSynthesis' in window) {
-        const text = res.warning_text[targetLang] || res.warning_text.en || '';
-        if (!text) return;
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = targetLang === 'hi' ? 'hi-IN' : targetLang === 'mr' ? 'mr-IN' : 'en-IN';
-        utter.rate = 0.95;
-        window.speechSynthesis.speak(utter);
-      }
+
+      speakWithSpeechSynthesis(res, targetLang);
     },
-    [isMuted, stopAllAudio]
+    [ensureAudioElement, isMuted, speakWithSpeechSynthesis, stopAllAudio]
   );
 
   const handleInstallApp = async () => {
@@ -215,6 +288,23 @@ export function App() {
     lastKeyTimeRef.current = now;
   }, []);
 
+  const handleLangChange = useCallback(
+    async (nextLang: VoiceLang, playAudioIfModalOpen = false) => {
+      if (playAudioIfModalOpen) {
+        primeAudioOnGesture();
+      }
+      setLang(nextLang);
+      if (!lastResult) return;
+
+      const localized = await localizeWarning(lastResult.transaction_id, nextLang, lastResult);
+      setLastResult(localized);
+      if (playAudioIfModalOpen || showModal) {
+        speakWarning(localized, nextLang);
+      }
+    },
+    [lastResult, primeAudioOnGesture, showModal, speakWarning]
+  );
+
   const applyDemo = (scenario: DemoScenario) => {
     setActiveDemoId(scenario.id);
     setMode(scenario.mode);
@@ -228,13 +318,13 @@ export function App() {
     setScenarioLocalTime(scenario.local_time);
     setScenarioTtcMs(scenario.time_to_confirm_ms);
     setTypingSpeedMs(scenario.typing_speed_ms);
-    if (scenario.language) setLang(scenario.language);
     setEndBanner(null);
     setLastResult(null);
   };
 
   const handleCheckPayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    primeAudioOnGesture();
     setIsChecking(true);
     setEndBanner(null);
 
@@ -269,13 +359,13 @@ export function App() {
       });
 
       if (res.decision === 'warn' || res.decision === 'block') {
-        speakWarning(res, lang);
         setShowModal(true);
+        speakWarning(res, lang);
       } else {
         await recordPaymentAction(res.transaction_id, 'proceeded');
         setEndBanner({
           type: 'pass',
-          text: `Payment verified safe — ₹${numericAmount.toLocaleString('en-IN')} to ${payeeName} cleared (${res.risk_score}/100).`,
+          text: `₹${numericAmount.toLocaleString('en-IN')} → ${payeeName || payeeUpi} (${res.risk_score}/100)`,
         });
       }
 
@@ -293,7 +383,7 @@ export function App() {
       await recordPaymentAction(lastResult.transaction_id, 'cancelled');
       setEndBanner({
         type: 'cancelled',
-        text: `Payment cancelled — stayed safe. Logged as cancelled (${lastResult.risk_score}/100).`,
+        text: `${t.modalCancel} (${lastResult.risk_score}/100)`,
       });
       const updated = await getMetrics(metrics);
       setMetrics(updated);
@@ -310,7 +400,7 @@ export function App() {
     }
     setEndBanner({
       type: 'pass',
-      text: `Proceeded after check for ₹${(Number(amount) || 0).toLocaleString('en-IN')} to ${payeeName}.`,
+      text: `₹${(Number(amount) || 0).toLocaleString('en-IN')} → ${payeeName || payeeUpi}`,
     });
   };
 
@@ -364,13 +454,17 @@ export function App() {
     void getMetrics(INITIAL_METRICS as MetricsResponse).then(setMetrics);
   };
 
-  const handleModalLangChange = async (nextLang: VoiceLang) => {
-    setLang(nextLang);
-    if (!lastResult) return;
-    const localized = await localizeWarning(lastResult.transaction_id, nextLang, lastResult);
-    setLastResult(localized);
-    speakWarning(localized, nextLang);
-  };
+  const activeSignals = lastResult?.localized_signals?.[lang] || lastResult?.signals || [];
+  const activeReasons = lastResult?.localized_reasons?.[lang] || lastResult?.top_reasons || [];
+  const activeWarningText = lastResult
+    ? lastResult.decision === 'pass'
+      ? t.safeMessage
+      : lastResult.warning_text[lang] ||
+        lastResult.warning_text.en ||
+        lastResult.warning_text.hi ||
+        lastResult.warning_text.mr ||
+        t.safeMessage
+    : '';
 
   return (
     <div className="desk-shell">
@@ -381,21 +475,21 @@ export function App() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
               <Shield size={22} color="var(--color-paytm-navy)" />
               <h2 id="dpdp-title" style={{ fontSize: 'var(--text-xl)', color: 'var(--color-paytm-navy)' }}>
-                Allow call-state and message signals?
+                {t.dpdpTitle}
               </h2>
             </div>
             <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)', marginBottom: '12px' }}>
-              ScamShield checks active call state, time of day, confirmation speed, and any shared SMS/WhatsApp message before you pay to stop social-engineering scams.
+              {t.dpdpBody}
             </p>
             <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)', marginBottom: '18px' }}>
-              DPDP Act notice: Shared message text is stored only with your consent for fraud evidence and is never sold or shared with third parties.
+              {t.dpdpNote}
             </p>
             <div className="modal-actions">
               <button type="button" className="btn btn--navy" onClick={() => handleConsent('allowed')}>
-                Allow signals
+                {t.dpdpAllow}
               </button>
               <button type="button" className="btn btn--card" onClick={() => handleConsent('declined')}>
-                Not now
+                {t.dpdpDecline}
               </button>
             </div>
           </div>
@@ -427,7 +521,7 @@ export function App() {
               aria-selected={activeTab === 'pay'}
               onClick={() => setActiveTab('pay')}
             >
-              Pay &amp; Protect
+              {t.navPay}
             </button>
             <button
               type="button"
@@ -440,7 +534,7 @@ export function App() {
                 });
               }}
             >
-              1930 Tracker
+              {t.navComplaints}
             </button>
             <button
               type="button"
@@ -451,7 +545,7 @@ export function App() {
                 void handleRefreshMetrics();
               }}
             >
-              Live Metrics
+              {t.navMetrics}
             </button>
           </nav>
 
@@ -463,7 +557,9 @@ export function App() {
                   type="button"
                   className="lang-btn"
                   aria-pressed={lang === code}
-                  onClick={() => setLang(code)}
+                  onClick={() => {
+                    void handleLangChange(code, showModal);
+                  }}
                 >
                   {code === 'en' ? 'EN' : code === 'hi' ? 'हिंदी' : 'मराठी'}
                 </button>
@@ -486,7 +582,7 @@ export function App() {
               title="Reset consent and form for a fresh demo"
             >
               <RotateCcw size={13} />
-              Reset
+              {t.reset}
             </button>
           </div>
         </div>
@@ -500,16 +596,14 @@ export function App() {
               <div>
                 <div className="paytm-hero__tag">
                   <ShieldCheck size={15} color="var(--color-paytm-cyan)" />
-                  <span>Real-time UPI Fraud Shield · Rust ML + LLM Engine</span>
+                  <span>{t.heroTag}</span>
                 </div>
-                <h1>Stop UPI scams before money leaves your account.</h1>
-                <p>
-                  Detects active scam calls, collect traps, and mule VPAs in milliseconds—then pauses risky transfers with a 30s cool-off timer and Hindi or Marathi voice warnings.
-                </p>
+                <h1>{t.heroTitle}</h1>
+                <p>{t.heroSub}</p>
                 <div className="paytm-hero__actions">
                   <a href="#workbench" className="btn btn--navy" style={{ textDecoration: 'none' }}>
                     <ShieldCheck size={17} />
-                    Test a payment
+                    {t.heroCtaTest}
                   </a>
                   <button
                     type="button"
@@ -517,27 +611,27 @@ export function App() {
                     onClick={() => setActiveTab('complaints')}
                   >
                     <FileWarning size={17} />
-                    Draft 1930 report
+                    {t.heroCtaReport}
                   </button>
                 </div>
               </div>
 
               <div className="paytm-hero__stats">
                 <div className="hero-stat-card">
-                  <div className="hero-stat-card__num">Rust ML</div>
-                  <div className="hero-stat-card__label">GBDT + exact Shapley attribution</div>
+                  <div className="hero-stat-card__num">{t.stat1Title}</div>
+                  <div className="hero-stat-card__label">{t.stat1Sub}</div>
                 </div>
                 <div className="hero-stat-card">
-                  <div className="hero-stat-card__num">&gt;70 Block</div>
-                  <div className="hero-stat-card__label">40–70 Warn · &lt;40 Pass</div>
+                  <div className="hero-stat-card__num">{t.stat2Title}</div>
+                  <div className="hero-stat-card__label">{t.stat2Sub}</div>
                 </div>
                 <div className="hero-stat-card">
-                  <div className="hero-stat-card__num">HI / MR</div>
-                  <div className="hero-stat-card__label">Local-language voice alerts</div>
+                  <div className="hero-stat-card__num">{t.stat3Title}</div>
+                  <div className="hero-stat-card__label">{t.stat3Sub}</div>
                 </div>
                 <div className="hero-stat-card">
-                  <div className="hero-stat-card__num">1930</div>
-                  <div className="hero-stat-card__label">Cybercrime evidence draft</div>
+                  <div className="hero-stat-card__num">{t.stat4Title}</div>
+                  <div className="hero-stat-card__label">{t.stat4Sub}</div>
                 </div>
               </div>
             </div>
@@ -547,8 +641,8 @@ export function App() {
           <section className="cyan-band">
             <div className="container">
               <div className="cyan-band__head">
-                <h2 className="cyan-band__title">Try Live Scam Scenarios</h2>
-                <span className="cyan-band__sub">Select a scenario below, then tap Check &amp; Pay</span>
+                <h2 className="cyan-band__title">{t.demoTitle}</h2>
+                <span className="cyan-band__sub">{t.demoSub}</span>
               </div>
               <div className="demo-grid">
                 {scenarios.map((sc) => (
@@ -560,7 +654,9 @@ export function App() {
                     onClick={() => applyDemo(sc)}
                   >
                     <div className="demo-chip__icon">{getDemoIcon(sc.id)}</div>
-                    <span className="demo-chip__title">{sc.label}</span>
+                    <span className="demo-chip__title">
+                      {t.scenarioLabels[sc.id] || sc.label}
+                    </span>
                     <span className="demo-chip__meta">{sc.tag}</span>
                   </button>
                 ))}
@@ -575,10 +671,8 @@ export function App() {
           <div className="workbench-grid">
             {/* Left: Paytm UPI Payment Card */}
             <section className="stock">
-              <h2 className="section-title">UPI Payment Check</h2>
-              <p className="section-sub">
-                Send or approve a collect request with live device context.
-              </p>
+              <h2 className="section-title">{t.payCardTitle}</h2>
+              <p className="section-sub">{t.payCardSub}</p>
 
               <div className="groove-tabs" role="group" aria-label="Payment flow">
                 <button
@@ -587,7 +681,7 @@ export function App() {
                   aria-pressed={mode === 'send'}
                   onClick={() => setMode('send')}
                 >
-                  Send money
+                  {t.sendMoney}
                 </button>
                 <button
                   type="button"
@@ -595,7 +689,7 @@ export function App() {
                   aria-pressed={mode === 'collect'}
                   onClick={() => setMode('collect')}
                 >
-                  Collect request
+                  {t.collectRequest}
                 </button>
               </div>
 
@@ -622,7 +716,7 @@ export function App() {
               <form className="form-grid" onSubmit={handleCheckPayment}>
                 <div className="form-row-2">
                   <label className="field">
-                    <span className="field__label">Amount (₹)</span>
+                    <span className="field__label">{t.amountLabel}</span>
                     <input
                       className="field__input field__input--amount"
                       type="number"
@@ -637,15 +731,15 @@ export function App() {
                   </label>
 
                   <label className="field">
-                    <span className="field__label">Call state (Context collector)</span>
+                    <span className="field__label">{t.callStateLabel}</span>
                     <select
                       className="field__select"
                       value={callState}
                       onChange={(e) => setCallState(e.target.value as CallState)}
                     >
-                      <option value="idle">Idle (no active call)</option>
-                      <option value="unknown_call">On unknown voice call</option>
-                      <option value="screen_share">Screen share active</option>
+                      <option value="idle">{t.callIdle}</option>
+                      <option value="unknown_call">{t.callUnknown}</option>
+                      <option value="screen_share">{t.callScreenShare}</option>
                     </select>
                   </label>
                 </div>
@@ -653,7 +747,7 @@ export function App() {
                 <div className="form-row-2">
                   <label className="field">
                     <span className="field__label">
-                      {mode === 'collect' ? 'Requester UPI ID' : 'Payee UPI ID'}
+                      {mode === 'collect' ? t.requesterUpiLabel : t.payeeUpiLabel}
                     </span>
                     <input
                       className="field__input field__input--mono"
@@ -668,7 +762,7 @@ export function App() {
 
                   <label className="field">
                     <span className="field__label">
-                      {mode === 'collect' ? 'Requester name' : 'Payee name'}
+                      {mode === 'collect' ? t.requesterNameLabel : t.payeeNameLabel}
                     </span>
                     <input
                       className="field__input"
@@ -682,10 +776,10 @@ export function App() {
                 </div>
 
                 <label className="field">
-                  <span className="field__label">Payment note</span>
+                  <span className="field__label">{t.noteLabel}</span>
                   <input
                     className="field__input"
-                    placeholder="Optional UPI note"
+                    placeholder={t.notePlaceholder}
                     value={note}
                     onChange={(e) => {
                       trackKeystroke();
@@ -695,11 +789,11 @@ export function App() {
                 </label>
 
                 <label className="field">
-                  <span className="field__label">Shared SMS / WhatsApp message (optional)</span>
+                  <span className="field__label">{t.sharedMsgLabel}</span>
                   <textarea
                     className="field__textarea"
                     style={{ minHeight: '64px' }}
-                    placeholder="Paste any suspicious message the caller sent you..."
+                    placeholder={t.sharedMsgPlaceholder}
                     value={sharedMessage}
                     onChange={(e) => {
                       trackKeystroke();
@@ -710,31 +804,31 @@ export function App() {
 
                 <div className="context-bar" aria-label="Live context collector telemetry">
                   <div className="context-stat">
-                    <span className="context-stat__label">Call state</span>
+                    <span className="context-stat__label">{t.ctxCallState}</span>
                     <span className="context-stat__val">
                       {consentDecision === 'declined' ? 'disabled (opt-out)' : callState}
                     </span>
                   </div>
                   <div className="context-stat">
-                    <span className="context-stat__label">Local hour</span>
+                    <span className="context-stat__label">{t.ctxLocalHour}</span>
                     <span className="context-stat__val">{hourOfDay}:00</span>
                   </div>
                   <div className="context-stat">
-                    <span className="context-stat__label">Keystroke cadence</span>
+                    <span className="context-stat__label">{t.ctxCadence}</span>
                     <span className="context-stat__val">{typingSpeedMs} ms/key</span>
                   </div>
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
-                  Simulated signal. Production uses opt-in OS signals.
+                  {t.ctxDisclaimer}
                 </div>
 
                 <button type="submit" className="btn btn--navy btn--full" disabled={isChecking}>
                   <ShieldCheck size={18} />
                   {isChecking
-                    ? 'Scoring ML + LLM...'
+                    ? t.submitChecking
                     : mode === 'collect'
-                    ? 'Check & approve collect'
-                    : 'Check & pay securely'}
+                    ? t.submitCollect
+                    : t.submitSend}
                 </button>
               </form>
 
@@ -771,7 +865,7 @@ export function App() {
                       className="lang-btn"
                       onClick={() => handleReportFraud()}
                     >
-                      Draft 1930 report
+                      {t.draftReportBtn}
                     </button>
                   )}
                 </div>
@@ -785,7 +879,7 @@ export function App() {
                   <div style={{ fontSize: 'var(--text-xs)', opacity: 0.85, marginBottom: '4px' }}>
                     {lastResult
                       ? `${lastResult.scam_type}${lastResult.latency_ms !== undefined ? ` · ${lastResult.latency_ms}ms` : ''}`
-                      : 'Risk score (0–100)'}
+                      : t.riskScoreHeading}
                   </div>
                   <div className="score-figure">
                     {lastResult ? lastResult.risk_score : '--'}
@@ -824,9 +918,7 @@ export function App() {
                       marginBottom: 'var(--space-sm)',
                     }}
                   >
-                    {lastResult.warning_text[lang] ||
-                      lastResult.warning_text.en ||
-                      'Payment verified safe.'}
+                    {activeWarningText}
                   </div>
 
                   <div
@@ -836,8 +928,8 @@ export function App() {
                       marginBottom: 'var(--space-md)',
                     }}
                   >
-                    <strong style={{ color: 'var(--color-paytm-navy)' }}>Top reasons:</strong>{' '}
-                    {lastResult.top_reasons.join(' · ')}
+                    <strong style={{ color: 'var(--color-paytm-navy)' }}>{t.topReasons}</strong>{' '}
+                    {activeReasons.join(' · ')}
                   </div>
                 </>
               ) : (
@@ -852,22 +944,22 @@ export function App() {
                     marginBottom: 'var(--space-md)',
                   }}
                 >
-                  Tap <strong>Check &amp; pay securely</strong> to run the Rust GBDT + Shapley + LLM risk check.
+                  {t.promptCheck}
                 </div>
               )}
 
               <div>
                 <h3 className="section-title" style={{ fontSize: 'var(--text-md)' }}>
-                  Risk attribution signals
+                  {t.signalsTitle}
                 </h3>
                 <p className="section-sub" style={{ marginBottom: 'var(--space-sm)' }}>
-                  Exact Shapley &amp; guardrail weights ({lastResult?.source === 'mock' ? 'offline fallback' : 'Rust engine'})
+                  {t.signalsSub} ({lastResult?.source === 'mock' ? 'offline fallback' : 'Rust engine'})
                 </p>
 
                 {lastResult ? (
-                  lastResult.signals.length > 0 ? (
+                  activeSignals.length > 0 ? (
                     <div className="signal-list">
-                      {lastResult.signals.map((sig) => {
+                      {activeSignals.map((sig) => {
                         const pct = Math.min(100, Math.round((sig.score / 40) * 100));
                         return (
                           <div key={sig.key} className="signal-row">
@@ -890,12 +982,12 @@ export function App() {
                     </div>
                   ) : (
                     <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-success)', fontWeight: 600 }}>
-                      No suspicious risk signals triggered.
+                      {t.noSignals}
                     </p>
                   )
                 ) : (
                   <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-muted)' }}>
-                    Signals will appear after running a payment check.
+                    {t.signalsWait}
                   </p>
                 )}
               </div>
@@ -939,7 +1031,7 @@ export function App() {
           onClick={() => setActiveTab('pay')}
         >
           <ShieldCheck size={20} />
-          <span>Pay &amp; Shield</span>
+          <span>{t.navPay}</span>
         </button>
         <button
           type="button"
@@ -948,7 +1040,7 @@ export function App() {
           onClick={() => setActiveTab('complaints')}
         >
           <FileWarning size={20} />
-          <span>1930 Tracker</span>
+          <span>{t.navComplaints}</span>
         </button>
         <button
           type="button"
@@ -960,7 +1052,7 @@ export function App() {
           }}
         >
           <BarChart3 size={20} />
-          <span>Metrics</span>
+          <span>{t.navMetrics}</span>
         </button>
       </nav>
 
@@ -979,14 +1071,20 @@ export function App() {
           payeeUpi={payeeUpi}
           amount={Number(amount) || 0}
           lang={lang}
-          onLangChange={handleModalLangChange}
+          onLangChange={(nextLang) => {
+            void handleLangChange(nextLang, true);
+          }}
           isMuted={isMuted}
+          audioStatus={audioStatus}
           onToggleMute={() => {
             const nextMuted = !isMuted;
             setIsMuted(nextMuted);
             if (nextMuted) stopAllAudio();
           }}
-          onReplayVoice={(targetLang) => speakWarning(lastResult, targetLang)}
+          onReplayVoice={(targetLang) => {
+            primeAudioOnGesture();
+            speakWarning(lastResult, targetLang);
+          }}
           onCancel={handleCancelModal}
           onProceedAnyway={handleProceedAnyway}
           onReportFraud={() => handleReportFraud()}

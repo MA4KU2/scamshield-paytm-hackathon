@@ -10,6 +10,7 @@ use crate::schemas::Language;
 #[derive(Debug)]
 pub struct TtsClient {
     audio_dir: PathBuf,
+    fallback_dir: PathBuf,
     enabled: bool,
     timeout: Duration,
     http: reqwest::Client,
@@ -20,6 +21,7 @@ impl TtsClient {
     pub fn new(audio_dir: PathBuf, enabled: bool, timeout_s: f64) -> Self {
         Self {
             audio_dir,
+            fallback_dir: std::env::temp_dir().join("scamshield-audio"),
             enabled,
             timeout: Duration::from_secs_f64(timeout_s.max(0.2)),
             http: reqwest::Client::new(),
@@ -34,13 +36,23 @@ impl TtsClient {
         hex[..16].to_string()
     }
 
+    pub fn find_existing(&self, filename: &str) -> Option<PathBuf> {
+        let primary = self.audio_dir.join(filename);
+        if fs::metadata(&primary).is_ok_and(|m| m.len() > 0) {
+            return Some(primary);
+        }
+        let secondary = self.fallback_dir.join(filename);
+        if fs::metadata(&secondary).is_ok_and(|m| m.len() > 0) {
+            return Some(secondary);
+        }
+        None
+    }
+
     pub async fn audio_url(&self, text: &str, language: Language, generate: bool) -> Option<String> {
         let h = Self::audio_hash(text, language);
-        let path = self.audio_dir.join(format!("{h}.mp3"));
-        if let Ok(meta) = fs::metadata(&path) {
-            if meta.len() > 0 {
-                return Some(format!("/static/audio/{h}.mp3"));
-            }
+        let filename = format!("{h}.mp3");
+        if self.find_existing(&filename).is_some() {
+            return Some(format!("/static/audio/{filename}"));
         }
         if !(generate && self.enabled) {
             return None;
@@ -73,10 +85,14 @@ impl TtsClient {
         match resp {
             Ok(r) if r.status().is_success() => match r.bytes().await {
                 Ok(bytes) if !bytes.is_empty() => {
-                    if fs::create_dir_all(&self.audio_dir).is_ok() {
-                        let tmp = path.with_extension("part");
-                        if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &path).is_ok() {
-                            return Some(format!("/static/audio/{h}.mp3"));
+                    for dir in [&self.audio_dir, &self.fallback_dir] {
+                        if fs::create_dir_all(dir).is_ok() {
+                            let target = dir.join(&filename);
+                            let tmp = target.with_extension("part");
+                            if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &target).is_ok() {
+                                return Some(format!("/static/audio/{filename}"));
+                            }
+                            let _ = fs::remove_file(&tmp);
                         }
                     }
                     None

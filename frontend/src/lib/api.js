@@ -235,6 +235,37 @@ function buildMockCheckResponse(req, lang = 'en') {
           mr: `सावधान (${risk_score}/100): PIN टाकल्यास पैसे तुमच्या खात्यातून जातील. संशयास्पद कॉल कट करा.`,
         };
 
+  const warning_titles =
+    decision === 'block'
+      ? {
+          en: 'Stop! This may be a scam',
+          hi: 'रुकिए! यह धोखा हो सकता है',
+          mr: 'थांबा! ही फसवणूक असू शकते',
+        }
+      : {
+          en: 'Please check before you pay',
+          hi: 'पैसे भेजने से पहले जाँच लें',
+          mr: 'पैसे देण्यापूर्वी तपासा',
+        };
+
+  const localizedReasons = {
+    en: [
+      callScore > 0 ? 'You are on a phone call right now' : 'No active call detected',
+      amountContext,
+      collectScore > 0 ? 'This is a request to TAKE money from you, not give it' : 'Outbound UPI send',
+    ],
+    hi: [
+      callScore > 0 ? 'आप अभी फ़ोन कॉल पर हैं' : 'कोई सक्रिय कॉल नहीं है',
+      amountContext,
+      collectScore > 0 ? 'यह आपसे पैसे लेने की रिक्वेस्ट है, देने की नहीं' : 'सामान्य UPI भुगतान',
+    ],
+    mr: [
+      callScore > 0 ? 'तुम्ही आत्ता फोन कॉलवर आहात' : 'सक्रिय कॉल नाही',
+      amountContext,
+      collectScore > 0 ? 'ही तुमच्याकडून पैसे घेण्याची विनंती आहे, देण्याची नाही' : 'सामान्य UPI पेमेंट',
+    ],
+  };
+
   return {
     transaction_id: txnId,
     risk_score,
@@ -245,12 +276,10 @@ function buildMockCheckResponse(req, lang = 'en') {
         : decision === 'warn'
         ? 'suspicious payment pattern'
         : 'none',
-    top_reasons: [
-      callScore > 0 ? 'Active phone call detected' : 'No active call detected',
-      amountContext,
-      collectScore > 0 ? 'Incoming collect request (takes money)' : 'Outbound UPI send',
-    ],
-    warning_title: decision === 'block' ? 'Stop! This may be a scam' : 'Please check before you pay',
+    top_reasons: localizedReasons[lang] || localizedReasons.en,
+    localized_reasons: localizedReasons,
+    warning_title: warning_titles[lang] || warning_titles.en,
+    warning_titles,
     warning_text,
     signals: [
       { key: 'call_state', name: 'Active call & screen share', score: callScore, detail: req.context?.call_state || 'idle' },
@@ -285,13 +314,22 @@ function mapBackendCheckResponse(data, lang) {
       : `${API_BASE}${data.warning.audio_url}`
     : undefined;
 
+  const mappedSignals = reasons.map((r) => ({
+    key: r.code || 'signal',
+    name: (r.code || 'Signal').replace(/_/g, ' '),
+    score: Math.round((r.weight || 0.05) * 100),
+    detail: r.label,
+  }));
+
   return {
     transaction_id: data.txn_id,
     risk_score: data.risk_score,
     decision,
     scam_type: (data.scam_type || 'unknown').replace(/_/g, ' '),
     top_reasons: topReasons.length ? topReasons : ['Evaluated by Rust ML + Rules engine'],
+    localized_reasons: topReasons.length ? { [lang]: topReasons } : {},
     warning_title: warningTitle,
+    warning_titles: { [lang]: warningTitle },
     warning_text: {
       en: lang === 'en' ? warningMsg : '',
       hi: lang === 'hi' ? warningMsg : '',
@@ -299,12 +337,8 @@ function mapBackendCheckResponse(data, lang) {
       [lang]: warningMsg,
     },
     audio_urls: audioUrl ? { [lang]: audioUrl } : {},
-    signals: reasons.map((r) => ({
-      key: r.code || 'signal',
-      name: (r.code || 'Signal').replace(/_/g, ' '),
-      score: Math.round((r.weight || 0.05) * 100),
-      detail: r.label,
-    })),
+    localized_signals: { [lang]: mappedSignals },
+    signals: mappedSignals,
     audio_url: audioUrl,
     cooloff_seconds: data.cooloff_seconds ?? 0,
     llm_used: Boolean(data.llm_used),
@@ -346,48 +380,76 @@ export async function checkPayment(payload, lang = 'en') {
 }
 
 export async function localizeWarning(txnId, lang, current) {
+  if (!current) return current;
   if (current.source !== 'rust' || !txnId || txnId.startsWith('t_mock_')) {
-    return current;
-  }
-  if (current.warning_text?.[lang]) {
     return {
       ...current,
-      audio_url: current.audio_urls?.[lang] ?? current.audio_url,
+      warning_title: current.warning_titles?.[lang] || current.warning_title,
+      top_reasons: current.localized_reasons?.[lang] || current.top_reasons,
+      audio_url: current.audio_urls?.[lang],
+    };
+  }
+  const hasCachedLang =
+    Boolean(current.localized_signals?.[lang]) &&
+    (current.decision === 'pass' || Boolean(current.warning_text?.[lang]));
+  if (hasCachedLang) {
+    return {
+      ...current,
+      warning_title: current.warning_titles?.[lang] || current.warning_title,
+      top_reasons: current.localized_reasons?.[lang] || current.top_reasons,
+      signals: current.localized_signals?.[lang] || current.signals,
+      audio_url: current.audio_urls?.[lang],
     };
   }
   try {
     const data = await fetchWithTimeout(
       `${API_BASE}/api/v1/checks/${encodeURIComponent(txnId)}/warning?language=${encodeURIComponent(lang)}`
     );
-    const msg = data.warning?.message || current.warning_text?.[lang] || '';
-    const title = data.warning?.title || current.warning_title;
+    const msg =
+      data.warning?.message ||
+      (current.decision === 'pass' ? '' : current.warning_text?.[lang] || '');
+    const title = data.warning?.title || current.warning_titles?.[lang] || current.warning_title;
     const audioUrl = data.warning?.audio_url
       ? data.warning.audio_url.startsWith('http')
         ? data.warning.audio_url
         : `${API_BASE}${data.warning.audio_url}`
       : undefined;
     const reasons = Array.isArray(data.reasons) ? data.reasons : [];
+    const nextTopReasons = reasons.length ? reasons.map((r) => r.label) : current.top_reasons;
+    const nextSignals = reasons.length
+      ? reasons.map((r) => ({
+          key: r.code || 'signal',
+          name: (r.code || 'Signal').replace(/_/g, ' '),
+          score: Math.round((r.weight || 0.05) * 100),
+          detail: r.label,
+        }))
+      : current.signals;
     return {
       ...current,
       warning_title: title,
+      warning_titles: {
+        ...current.warning_titles,
+        ...(title ? { [lang]: title } : {}),
+      },
       warning_text: {
         ...current.warning_text,
-        [lang]: msg,
+        ...(msg ? { [lang]: msg } : {}),
       },
       audio_urls: {
         ...current.audio_urls,
         ...(audioUrl ? { [lang]: audioUrl } : {}),
       },
       audio_url: audioUrl,
-      top_reasons: reasons.length ? reasons.map((r) => r.label) : current.top_reasons,
-      signals: reasons.length
-        ? reasons.map((r) => ({
-            key: r.code || 'signal',
-            name: (r.code || 'Signal').replace(/_/g, ' '),
-            score: Math.round((r.weight || 0.05) * 100),
-            detail: r.label,
-          }))
-        : current.signals,
+      top_reasons: nextTopReasons,
+      localized_reasons: {
+        ...current.localized_reasons,
+        [lang]: nextTopReasons,
+      },
+      signals: nextSignals,
+      localized_signals: {
+        ...current.localized_signals,
+        [lang]: nextSignals,
+      },
     };
   } catch {
     return current;

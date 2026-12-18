@@ -41,8 +41,11 @@ export interface PaymentCheckResponse {
   confidence?: number;
   top_reasons: string[];
   warning_title?: string;
+  warning_titles?: Partial<Record<VoiceLang, string>>;
   warning_text: Record<VoiceLang, string>;
   audio_urls?: Partial<Record<VoiceLang, string>>;
+  localized_reasons?: Partial<Record<VoiceLang, string[]>>;
+  localized_signals?: Partial<Record<VoiceLang, SignalDetail[]>>;
   signals: SignalDetail[];
   audio_url?: string;
   audio_base64?: string;

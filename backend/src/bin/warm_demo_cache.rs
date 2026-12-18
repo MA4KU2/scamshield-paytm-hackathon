@@ -6,8 +6,9 @@ use scamshield_backend::demo_data;
 use scamshield_backend::engine::llm::LlmClient;
 use scamshield_backend::engine::model::ModelEngine;
 use scamshield_backend::engine::scorer;
+use scamshield_backend::engine::templates;
 use scamshield_backend::engine::tts::TtsClient;
-use scamshield_backend::schemas::Language;
+use scamshield_backend::schemas::{Language, ScamType};
 
 #[tokio::main]
 async fn main() {
@@ -71,6 +72,24 @@ async fn main() {
                 audio_status,
                 r2.latency_ms
             );
+        }
+    }
+
+    // Also pre-warm audio for every fallback warning template across all scam types x languages x severities
+    for scam_type in [
+        ScamType::CollectRequestScam,
+        ScamType::FakeCustomerCare,
+        ScamType::KycScam,
+        ScamType::DigitalArrest,
+        ScamType::Impersonation,
+        ScamType::Unknown,
+    ] {
+        for lang in [Language::En, Language::Hi, Language::Mr] {
+            for hard_stop in [true, false] {
+                let (title, message) = templates::fallback_warning(scam_type, lang, hard_stop);
+                let spoken = format!("{title}. {message}");
+                let _ = tts.audio_url(&spoken, lang, true).await;
+            }
         }
     }
 
