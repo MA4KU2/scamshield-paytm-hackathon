@@ -1,0 +1,6 @@
+{
+  "hard_stop": 70,
+  "p_hard_stop": 0.475671,
+  "p_warn": 0.175267,
+  "warn": 40
+}

@@ -1,0 +1,15 @@
+node_modules
+frontend/node_modules
+frontend/.dev-dist
+frontend/dist
+target
+backend/target
+backend/data/*.db*
+backend/ml/data
+.git
+.DS_Store
+.hallmark
+.env
+backend/.env
+frontend/.env
+*.log

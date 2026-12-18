@@ -1,0 +1,10 @@
+{
+ "is_scam_text": true,
+ "scam_type": "fake_customer_care",
+ "confidence": 0.97,
+ "red_flags": [
+  "service charge for refund processing",
+  "Customer Care Helpdesk"
+ ],
+ "_model": "groq:openai/gpt-oss-120b"
+}

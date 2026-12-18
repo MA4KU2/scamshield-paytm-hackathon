@@ -1,0 +1,11 @@
+{
+ "is_scam_text": true,
+ "scam_type": "kyc_scam",
+ "confidence": 0.98,
+ "red_flags": [
+  "KYC is expiring today",
+  "enter PIN to receive",
+  "refund"
+ ],
+ "_model": "groq:openai/gpt-oss-120b"
+}

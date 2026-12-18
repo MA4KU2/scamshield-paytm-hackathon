@@ -1,0 +1,59 @@
+{
+  "catch_rate": 0.907,
+  "data": "synthetic (train_ml, seed 42)",
+  "false_positive_rate": 0.0348,
+  "features": [
+    "is_new_payee",
+    "is_collect_request",
+    "log_amount_ratio",
+    "payee_report_count",
+    "mule_flag",
+    "on_active_call",
+    "is_odd_hour",
+    "log_time_to_confirm"
+  ],
+  "hard_stop_catch_rate": 0.852,
+  "hard_stop_false_positive_rate": 0.0097,
+  "model": "RustGradientBoostingClassifier",
+  "per_archetype_flag_rate": {
+    "collect_request_scam": {
+      "flagged_rate": 0.962,
+      "n": 185
+    },
+    "digital_arrest": {
+      "flagged_rate": 0.989,
+      "n": 94
+    },
+    "fake_customer_care": {
+      "flagged_rate": 1.0,
+      "n": 147
+    },
+    "kyc_scam": {
+      "flagged_rate": 0.916,
+      "n": 119
+    },
+    "legit": {
+      "flagged_rate": 0.032,
+      "n": 3204
+    },
+    "legit_big_new": {
+      "flagged_rate": 0.091,
+      "n": 186
+    },
+    "low_signal_scam": {
+      "flagged_rate": 0.4,
+      "n": 65
+    }
+  },
+  "precision": 0.824,
+  "roc_auc": 0.9807,
+  "scope": "ML model only (behavioural features); LLM text reading and guardrails come on top at runtime",
+  "test_set_size": 4000,
+  "thresholds": {
+    "hard_stop": 70,
+    "p_hard_stop": 0.475671,
+    "p_warn": 0.175267,
+    "warn": 40
+  },
+  "trained_at": "2026-12-18T16:07:22Z"
+}
