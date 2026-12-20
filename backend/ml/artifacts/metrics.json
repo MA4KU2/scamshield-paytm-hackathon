@@ -1,50 +1,7 @@
 {
-  "test_set_size": 4000,
-  "catch_rate": 0.9,
-  "false_positive_rate": 0.0262,
-  "precision": 0.859,
-  "hard_stop_catch_rate": 0.85,
-  "hard_stop_false_positive_rate": 0.01,
-  "roc_auc": 0.9786,
-  "thresholds": {
-    "warn": 40,
-    "hard_stop": 70,
-    "p_warn": 0.185595,
-    "p_hard_stop": 0.44362
-  },
-  "per_archetype_flag_rate": {
-    "collect_request_scam": {
-      "n": 202,
-      "flagged_rate": 0.98
-    },
-    "digital_arrest": {
-      "n": 79,
-      "flagged_rate": 0.962
-    },
-    "fake_customer_care": {
-      "n": 125,
-      "flagged_rate": 0.984
-    },
-    "kyc_scam": {
-      "n": 133,
-      "flagged_rate": 0.895
-    },
-    "legit": {
-      "n": 3211,
-      "flagged_rate": 0.023
-    },
-    "legit_big_new": {
-      "n": 189,
-      "flagged_rate": 0.079
-    },
-    "low_signal_scam": {
-      "n": 61,
-      "flagged_rate": 0.393
-    }
-  },
-  "scope": "ML model only (behavioural features); LLM text reading and guardrails come on top at runtime",
-  "data": "synthetic (ml/generate_data.py, seed 42)",
-  "model": "HistGradientBoostingClassifier",
+  "catch_rate": 0.907,
+  "data": "synthetic (train_ml, seed 42)",
+  "false_positive_rate": 0.0348,
   "features": [
     "is_new_payee",
     "is_collect_request",
@@ -55,5 +12,48 @@
     "is_odd_hour",
     "log_time_to_confirm"
   ],
-  "trained_at": "2026-12-17T13:14:01+00:00"
+  "hard_stop_catch_rate": 0.852,
+  "hard_stop_false_positive_rate": 0.0097,
+  "model": "RustGradientBoostingClassifier",
+  "per_archetype_flag_rate": {
+    "collect_request_scam": {
+      "flagged_rate": 0.962,
+      "n": 185
+    },
+    "digital_arrest": {
+      "flagged_rate": 0.989,
+      "n": 94
+    },
+    "fake_customer_care": {
+      "flagged_rate": 1.0,
+      "n": 147
+    },
+    "kyc_scam": {
+      "flagged_rate": 0.916,
+      "n": 119
+    },
+    "legit": {
+      "flagged_rate": 0.032,
+      "n": 3204
+    },
+    "legit_big_new": {
+      "flagged_rate": 0.091,
+      "n": 186
+    },
+    "low_signal_scam": {
+      "flagged_rate": 0.4,
+      "n": 65
+    }
+  },
+  "precision": 0.824,
+  "roc_auc": 0.9807,
+  "scope": "ML model only (behavioural features); LLM text reading and guardrails come on top at runtime",
+  "test_set_size": 4000,
+  "thresholds": {
+    "hard_stop": 70,
+    "p_hard_stop": 0.475671,
+    "p_warn": 0.175267,
+    "warn": 40
+  },
+  "trained_at": "2026-12-18T16:07:22Z"
 }

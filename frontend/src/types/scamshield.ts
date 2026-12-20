@@ -9,8 +9,10 @@ export type VoiceLang = 'en' | 'hi' | 'mr';
 export interface PaymentContext {
   call_state: CallState;
   timestamp: string;
+  local_time?: string;
   hour_of_day: number;
   typing_speed_ms: number;
+  time_to_confirm_ms?: number;
 }
 
 export interface PaymentCheckRequest {
@@ -19,6 +21,7 @@ export interface PaymentCheckRequest {
   payee_name: string;
   amount: number;
   note: string;
+  shared_message?: string | null;
   context: PaymentContext;
 }
 
@@ -35,28 +38,40 @@ export interface PaymentCheckResponse {
   risk_score: number;
   decision: DecisionBand;
   scam_type: string;
-  confidence: number;
+  confidence?: number;
   top_reasons: string[];
+  warning_title?: string;
+  warning_titles?: Partial<Record<VoiceLang, string>>;
   warning_text: Record<VoiceLang, string>;
+  audio_urls?: Partial<Record<VoiceLang, string>>;
+  localized_reasons?: Partial<Record<VoiceLang, string[]>>;
+  localized_signals?: Partial<Record<VoiceLang, SignalDetail[]>>;
   signals: SignalDetail[];
   audio_url?: string;
   audio_base64?: string;
   cooloff_seconds: number;
-  source: 'fastapi' | 'mock';
+  llm_used?: boolean;
+  latency_ms?: number;
+  source: 'rust' | 'mock';
 }
 
 export interface DemoScenario {
   id: string;
   label: string;
   tag: string;
+  description?: string;
   mode: PaymentMode;
   payee_upi: string;
   payee_name: string;
   amount: number;
   note: string;
+  shared_message?: string | null;
   call_state: CallState;
   hour_of_day: number;
+  local_time?: string;
   typing_speed_ms: number;
+  time_to_confirm_ms?: number;
+  language?: VoiceLang;
 }
 
 export interface ComplaintRequest {
@@ -93,15 +108,29 @@ export interface DecisionLogItem {
   mode: PaymentMode;
   why_flagged: string;
   scam_type: string;
+  user_action?: 'cancelled' | 'proceeded' | null;
+  feedback_outcome?: 'scam' | 'legit' | null;
+}
+
+export interface LiveBackendMetrics {
+  total_checks: number;
+  by_decision: { pass: number; warn: number; hard_stop: number };
+  cancelled_after_warning: number;
+  proceeded_after_warning: number;
+  avg_latency_ms: number;
+  llm_call_rate: number;
+  mule_accounts_flagged: number;
 }
 
 export interface MetricsResponse {
   dataset_label: string;
   false_positive_rate_pct: number;
   scam_catch_rate_pct: number;
+  precision_pct?: number;
   with_shield_per_1k: number;
   without_shield_per_1k: number;
   scams_caught: number;
   amount_protected_inr: number;
   recent_decisions: DecisionLogItem[];
+  live?: LiveBackendMetrics;
 }

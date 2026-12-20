@@ -1,6 +1,12 @@
 node_modules/
 .dev-dist/
 dist/
+target/
+backend/target/
+backend/data/*.db*
+backend/ml/data/
 .DS_Store
 *.log
+.vercel
+.env
 .env.local

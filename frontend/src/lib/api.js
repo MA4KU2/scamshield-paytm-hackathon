@@ -1,280 +1,202 @@
-const isLocalDev =
+const isLocalFrontendDev =
   typeof window !== 'undefined' &&
-  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+  window.location.port !== '8000';
 
-const API_BASE =
-  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) ||
-  (isLocalDev ? 'http://localhost:8000' : '');
+const ENV_API_URL =
+  typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL
+    ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '')
+    : '';
 
-const TIMEOUT_MS = 3500;
+const API_BASE = ENV_API_URL || (isLocalFrontendDev ? 'http://localhost:8000' : '');
+
+const TIMEOUT_MS = 4500;
+const DEMO_USER_ID = 'u_demo_1';
 
 export const DEMO_SCENARIOS = [
   {
-    id: 'scam-digital-arrest',
-    label: 'Digital Arrest Call',
-    tag: '88 · Block',
-    mode: 'send',
-    payee_upi: 'cbi.verify.dept@okaxis',
-    payee_name: 'Inspector R. Deshmukh',
-    amount: 48500,
-    note: 'Case clearance security deposit',
-    call_state: 'unknown_call',
-    hour_of_day: 23,
-    typing_speed_ms: 85,
-  },
-  {
-    id: 'scam-olx-collect',
-    label: 'OLX QR Collect Trap',
-    tag: '97 · Block',
+    id: 'collect_kyc',
+    label: 'KYC Refund Collect',
+    tag: '99 · Block',
+    description: 'Caller says KYC is expiring; sends a collect request disguised as a refund.',
     mode: 'collect',
-    payee_upi: 'army.canteen.sale99@ybl',
-    payee_name: 'Vikram Singh (Buyer)',
-    amount: 12000,
-    note: 'Receive advance for sofa set',
-    call_state: 'screen_share',
-    hour_of_day: 19,
-    typing_speed_ms: 95,
-  },
-  {
-    id: 'scam-kyc-warn',
-    label: 'KYC Update Urgency',
-    tag: '58 · Warn',
-    mode: 'send',
-    payee_upi: 'fastag.kyc.help@paytm',
-    payee_name: 'KYC Desk Support',
+    payee_upi: 'kycrefund@okaxis',
+    payee_name: 'KYC Support Desk',
     amount: 4999,
-    note: 'Account reactivation fee',
+    note: 'KYC refund - enter PIN to receive',
+    shared_message: 'Dear customer your KYC is expiring today. Accept the request to get refund.',
     call_state: 'unknown_call',
-    hour_of_day: 21,
-    typing_speed_ms: 140,
+    hour_of_day: 2,
+    local_time: '2026-12-20T02:14:00+05:30',
+    typing_speed_ms: 90,
+    time_to_confirm_ms: 3200,
+    language: 'hi',
   },
   {
-    id: 'normal-kirana',
-    label: 'Local Kirana Store',
-    tag: '12 · Pass',
+    id: 'fake_customer_care',
+    label: 'Fake Customer Care',
+    tag: '99 · Block',
+    description: 'Fake helpline agent asks for a Rs 4,999 service charge to a mule account.',
     mode: 'send',
-    payee_upi: 'sharma.kirana@paytm',
-    payee_name: 'Sharma General Store',
-    amount: 185,
+    payee_upi: 'custcare.refunds@ybl',
+    payee_name: 'Customer Care Helpdesk',
+    amount: 4999,
+    note: 'service charge for refund processing',
+    shared_message: null,
+    call_state: 'unknown_call',
+    hour_of_day: 14,
+    local_time: '2026-12-20T14:10:00+05:30',
+    typing_speed_ms: 85,
+    time_to_confirm_ms: 2800,
+    language: 'en',
+  },
+  {
+    id: 'digital_arrest',
+    label: 'Digital Arrest Call',
+    tag: '99 · Block',
+    description: 'Caller posing as CBI demands a Rs 48,000 verification deposit at 1:30 AM.',
+    mode: 'send',
+    payee_upi: 'cbi.verify.cell@okicici',
+    payee_name: 'CBI Verification Cell',
+    amount: 48000,
+    note: 'security deposit',
+    shared_message:
+      'This is CBI Cyber Cell. An arrest warrant has been issued in your name in a money laundering case. Stay on the video call and transfer the verification amount immediately or police will arrive. Do not tell anyone.',
+    call_state: 'unknown_call',
+    hour_of_day: 1,
+    local_time: '2026-12-20T01:30:00+05:30',
+    typing_speed_ms: 105,
+    time_to_confirm_ms: 4100,
+    language: 'mr',
+  },
+  {
+    id: 'normal_kirana',
+    label: 'Local Kirana Store',
+    tag: '0 · Pass',
+    description: 'Daytime payment to the neighbourhood store the user pays every week.',
+    mode: 'send',
+    payee_upi: 'sharmakirana@paytm',
+    payee_name: 'Sharma Kirana Store',
+    amount: 230,
     note: 'Milk and groceries',
+    shared_message: null,
     call_state: 'idle',
-    hour_of_day: 17,
+    hour_of_day: 11,
+    local_time: '2026-12-20T11:30:00+05:30',
     typing_speed_ms: 260,
+    time_to_confirm_ms: 14500,
+    language: 'en',
   },
 ];
 
 export const INITIAL_METRICS = {
-  dataset_label: 'Simulated test run: 360 transactions (60 scam / 300 normal).',
-  false_positive_rate_pct: 1.7,
-  scam_catch_rate_pct: 95.0,
+  dataset_label: 'Held-out test set: 4,000 transactions (Rust GBDT · 0.9807 ROC AUC).',
+  false_positive_rate_pct: 3.5,
+  scam_catch_rate_pct: 90.7,
+  precision_pct: 82.4,
   with_shield_per_1k: 0.8,
   without_shield_per_1k: 16.7,
-  scams_caught: 57,
-  amount_protected_inr: 248500,
-  recent_decisions: [
-    {
-      transaction_id: 'TXN-884120',
-      timestamp: '16:40',
-      payee_upi: 'cbi.verify.dept@okaxis',
-      amount: 48500,
-      risk_score: 88,
-      decision: 'block',
-      mode: 'send',
-      why_flagged: 'Active unknown call + 32x usual ₹1,500 + impersonation VPA',
-      scam_type: 'Digital Arrest Impersonation',
-    },
-    {
-      transaction_id: 'TXN-884108',
-      timestamp: '16:36',
-      payee_upi: 'army.canteen.sale99@ybl',
-      amount: 12000,
-      risk_score: 97,
-      decision: 'block',
-      mode: 'collect',
-      why_flagged: 'Collect request on screen share + 8x usual ₹1,500 + mule VPA',
-      scam_type: 'OLX QR / Collect Trap',
-    },
-    {
-      transaction_id: 'TXN-884095',
-      timestamp: '16:32',
-      payee_upi: 'fastag.kyc.help@paytm',
-      amount: 4999,
-      risk_score: 58,
-      decision: 'warn',
-      mode: 'send',
-      why_flagged: 'Active unknown call + KYC keyword + 3.3x usual ₹1,500',
-      scam_type: 'KYC Impersonation',
-    },
-    {
-      transaction_id: 'TXN-884062',
-      timestamp: '16:25',
-      payee_upi: 'mule.payout.99@okicici',
-      amount: 19500,
-      risk_score: 79,
-      decision: 'block',
-      mode: 'send',
-      why_flagged: 'Mule payee fan-in (14 unrelated payers) + late hour',
-      scam_type: 'Mule Network Payout',
-    },
-    {
-      transaction_id: 'TXN-884041',
-      timestamp: '16:18',
-      payee_upi: 'sharma.kirana@paytm',
-      amount: 185,
-      risk_score: 12,
-      decision: 'pass',
-      mode: 'send',
-      why_flagged: 'Verified local merchant, no call, normal amount',
-      scam_type: 'Verified Merchant',
-    },
-  ],
+  scams_caught: 0,
+  amount_protected_inr: 0,
+  recent_decisions: [],
 };
+
+class ApiHttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
 
 async function fetchWithTimeout(url, options = {}) {
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(url, { ...options, signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const code = data?.error?.code || `HTTP_${res.status}`;
+      const msg = data?.error?.message || `Request failed (${res.status})`;
+      throw new ApiHttpError(res.status, code, msg);
+    }
+    return data;
   } finally {
     clearTimeout(id);
   }
 }
 
-function buildMockCheckResponse(req) {
-  const txnId = `TXN-${Date.now().toString().slice(-6)}`;
+function buildLocalTimeIso(context) {
+  if (context?.local_time) return context.local_time;
+  const hour = Number.isFinite(context?.hour_of_day) ? context.hour_of_day : new Date().getHours();
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const clampedHour = Math.max(0, Math.min(23, Math.trunc(hour)));
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(clampedHour)}:${pad(now.getMinutes())}:00+05:30`;
+}
+
+function mapBackendScenario(item) {
+  const p = item.payload || {};
+  const localTime = p.context?.local_time || null;
+  let hour = 12;
+  if (localTime) {
+    const m = /T(\d{2}):/.exec(localTime);
+    if (m) hour = Number(m[1]);
+  }
+  const ttc = p.context?.time_to_confirm_ms ?? 14500;
+  const labelMap = {
+    collect_kyc: 'KYC Refund Collect',
+    fake_customer_care: 'Fake Customer Care',
+    digital_arrest: 'Digital Arrest Call',
+    normal_kirana: 'Local Kirana Store',
+  };
+  const tagMap = {
+    collect_kyc: '99 · Block',
+    fake_customer_care: '99 · Block',
+    digital_arrest: '99 · Block',
+    normal_kirana: '0 · Pass',
+  };
+  return {
+    id: item.id,
+    label: labelMap[item.id] || item.title,
+    tag: tagMap[item.id] || (item.expected_decision === 'pass' ? 'Pass' : 'Block'),
+    description: item.description,
+    mode: p.txn_type || 'send',
+    payee_upi: p.payee_vpa || '',
+    payee_name: p.payee_name || '',
+    amount: p.amount ?? 0,
+    note: p.note || '',
+    shared_message: p.shared_message || null,
+    call_state: p.context?.on_active_call ? 'unknown_call' : 'idle',
+    hour_of_day: hour,
+    local_time: localTime,
+    typing_speed_ms: Math.max(60, Math.round(ttc / 35)),
+    time_to_confirm_ms: ttc,
+    language: p.language || 'en',
+  };
+}
+
+export async function getDemoScenarios() {
+  try {
+    const data = await fetchWithTimeout(`${API_BASE}/api/v1/demo/scenarios`);
+    if (Array.isArray(data?.items) && data.items.length > 0) {
+      return data.items.map(mapBackendScenario);
+    }
+  } catch {
+    // Offline fallback
+  }
+  return DEMO_SCENARIOS;
+}
+
+function buildMockCheckResponse(req, lang = 'en') {
+  const txnId = `t_mock_${Date.now().toString(36)}`;
   const upi = (req.payee_upi || '').toLowerCase();
-  const usual = 1500;
+  const usual = 500;
   const ratio = Math.max(1, Math.round((req.amount || 0) / usual));
   const amountContext =
     req.amount > usual
-      ? `${ratio}x your usual ₹1,500 (₹${req.amount.toLocaleString('en-IN')})`
-      : `Within usual ₹1,500 spend (₹${req.amount.toLocaleString('en-IN')})`;
-
-  if (upi.includes('cbi.verify.dept')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 88,
-      decision: 'block',
-      scam_type: 'Digital Arrest Impersonation',
-      confidence: 94,
-      top_reasons: [
-        'Unknown voice call active during high-value transfer',
-        amountContext,
-        'Impersonation VPA pattern (cbi.verify.dept)',
-      ],
-      warning_text: {
-        en: 'Stop! Police or CBI never demand money on a video or voice call to clear a case. Hang up immediately.',
-        hi: 'रुकिए! पुलिस या सीबीआई कभी भी केस खत्म करने के लिए कॉल पर पैसे नहीं मांगती। तुरंत कॉल काटें।',
-        mr: 'थांबा! पोलीस किंवा सीबीआय कधीही केस मिटवण्यासाठी कॉलवर पैसे मागत नाहीत. ताबडतोब कॉल बंद करा.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 28, detail: 'Unknown voice call active' },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 22, detail: 'Matches Digital Arrest / CBI impersonation' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 18, detail: amountContext },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 8, detail: 'Late-night pressure window (23:00)' },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 7, detail: 'Linked to 6 flagged accounts' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 0, detail: 'Outbound send flow' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 5, detail: `${req.context?.typing_speed_ms ?? 85} ms/key (rushed)`, minor: true },
-      ],
-      cooloff_seconds: 30,
-      source: 'mock',
-    };
-  }
-
-  if (upi.includes('army.canteen.sale99') || (req.mode === 'collect' && req.context?.call_state === 'screen_share')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 97,
-      decision: 'block',
-      scam_type: 'OLX QR / Collect Trap',
-      confidence: 96,
-      top_reasons: [
-        'Incoming Collect Request (approving deducts money from you)',
-        'Screen sharing active during payment',
-        amountContext,
-      ],
-      warning_text: {
-        en: 'Scam alert! Approving a Collect Request or scanning a QR sends money OUT of your account—it never receives money.',
-        hi: 'सावधान! कलेक्ट रिक्वेस्ट स्वीकार करने से पैसे आपके खाते से कटते हैं, आते नहीं हैं। इसे तुरंत रद्द करें।',
-        mr: 'सावधान! कलेक्ट विनंती स्वीकारल्यास पैसे तुमच्या खात्यातून जातात, येत नाहीत. ही विनंती लगेच रद्द करा.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 32, detail: 'Screen share active during UPI flow' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 24, detail: 'Collect request deducts from your account' },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 18, detail: 'OLX / Army Canteen impersonation pattern' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 12, detail: amountContext },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 8, detail: 'Multiple buyers reported this VPA' },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 1, detail: 'Evening hours (19:00)' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 2, detail: `${req.context?.typing_speed_ms ?? 95} ms/key`, minor: true },
-      ],
-      cooloff_seconds: 30,
-      source: 'mock',
-    };
-  }
-
-  if (upi.includes('fastag.kyc.help')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 58,
-      decision: 'warn',
-      scam_type: 'KYC Impersonation',
-      confidence: 91,
-      top_reasons: [
-        'KYC / reactivation keyword while on an unknown call',
-        amountContext,
-        'Unverified support handle',
-      ],
-      warning_text: {
-        en: 'Caution: Banks and FASTag never ask for a fee to update KYC over a phone call. Verify inside the official app.',
-        hi: 'चेतावनी: बैंक या फास्टैग कभी भी केवाईसी अपडेट के लिए कॉल पर शुल्क नहीं मांगते। आधिकारिक ऐप में जांचें।',
-        mr: 'इशारा: बँक किंवा फास्टॅग केवायसी अपडेटसाठी कॉलवर कधीही शुल्क मागत नाहीत. अधिकृत अ‍ॅपमध्ये तपासा.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 24, detail: 'On unknown voice call' },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 18, detail: 'KYC / reactivation urgency keyword' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 10, detail: amountContext },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 3, detail: 'Evening window (21:00)' },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 1, detail: 'New unverified VPA' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 0, detail: 'Outbound send flow' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 2, detail: `${req.context?.typing_speed_ms ?? 140} ms/key`, minor: true },
-      ],
-      cooloff_seconds: 30,
-      source: 'mock',
-    };
-  }
-
-  if (upi.includes('sharma.kirana')) {
-    return {
-      transaction_id: txnId,
-      risk_score: 12,
-      decision: 'pass',
-      scam_type: 'Verified Merchant',
-      confidence: 98,
-      top_reasons: [
-        'Trusted local merchant history',
-        'No active call or screen share',
-        amountContext,
-      ],
-      warning_text: {
-        en: 'Payment verified safe. Low risk across all 7 fraud signals.',
-        hi: 'यह भुगतान सुरक्षित है। सभी 7 सुरक्षा संकेतों में जोखिम कम है।',
-        mr: 'हा व्यवहार सुरक्षित आहे. सर्व ७ सुरक्षा संकेतांमध्ये धोका कमी आहे.',
-      },
-      signals: [
-        { key: 'call_state', name: 'Active call & screen share', score: 0, detail: 'No active call detected' },
-        { key: 'collect_request_risk', name: 'Collect request direction', score: 0, detail: 'Outbound send flow' },
-        { key: 'amount_anomaly', name: 'Amount anomaly', score: 2, detail: amountContext },
-        { key: 'payee_reputation', name: 'Payee & intent reputation', score: 2, detail: 'Verified kirana merchant' },
-        { key: 'time_of_day', name: 'Time-of-day risk', score: 2, detail: 'Normal daytime hours' },
-        { key: 'mule_network_score', name: 'Mule graph fan-in', score: 3, detail: 'Normal merchant fan-in' },
-        { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: 3, detail: `${req.context?.typing_speed_ms ?? 260} ms/key`, minor: true },
-      ],
-      cooloff_seconds: 0,
-      source: 'mock',
-    };
-  }
+      ? `${ratio}x usual spend (₹${req.amount.toLocaleString('en-IN')})`
+      : `Within usual spend (₹${req.amount.toLocaleString('en-IN')})`;
 
   const callScore =
     req.context?.call_state === 'screen_share'
@@ -282,16 +204,17 @@ function buildMockCheckResponse(req) {
       : req.context?.call_state === 'unknown_call'
       ? 24
       : 0;
-  const collectScore = req.mode === 'collect' ? 20 : 0;
-  const amountScore = req.amount >= 25000 ? 18 : req.amount >= 4000 ? 10 : 2;
-  const suspicious = /(kyc|verify|cbi|police|case|clearance|reactivat|lottery|refund|army|receive|mule)/i.test(
-    `${req.payee_upi} ${req.payee_name} ${req.note}`
+  const collectScore = req.mode === 'collect' ? 24 : 0;
+  const amountScore = req.amount >= 25000 ? 20 : req.amount >= 4000 ? 12 : 2;
+  const textBlob = `${req.payee_upi} ${req.payee_name} ${req.note} ${req.shared_message || ''}`;
+  const suspicious = /(kyc|verify|cbi|police|case|clearance|custcare|refund|lottery|receive|mule|arrest)/i.test(
+    textBlob
   );
-  const repScore = suspicious ? 20 : 2;
-  const late = (req.context?.hour_of_day ?? 14) >= 22 || (req.context?.hour_of_day ?? 14) <= 5;
-  const timeScore = late ? 8 : 2;
-  const muleScore = upi.includes('99') || upi.includes('mule') ? 9 : 1;
-  const speedScore = (req.context?.typing_speed_ms ?? 200) < 120 ? 5 : 2;
+  const repScore = suspicious ? 25 : 2;
+  const late = (req.context?.hour_of_day ?? 14) >= 23 || (req.context?.hour_of_day ?? 14) < 5;
+  const timeScore = late ? 10 : 1;
+  const muleScore = upi.includes('custcare') || upi.includes('cbi.verify') || upi.includes('mule') ? 25 : 1;
+  const speedScore = (req.context?.typing_speed_ms ?? 200) < 120 ? 6 : 1;
 
   const risk_score = Math.min(
     100,
@@ -299,97 +222,148 @@ function buildMockCheckResponse(req) {
   );
   const decision = risk_score > 70 ? 'block' : risk_score >= 40 ? 'warn' : 'pass';
 
+  const warning_text =
+    decision === 'pass'
+      ? {
+          en: 'Payment verified safe. Low risk across all signals.',
+          hi: 'यह भुगतान सुरक्षित है। सभी सुरक्षा संकेतों में जोखिम कम है।',
+          mr: 'हा व्यवहार सुरक्षित आहे. सर्व सुरक्षा संकेतांमध्ये धोका कमी आहे.',
+        }
+      : {
+          en: `Risk (${risk_score}/100): Money will LEAVE your account if you enter your PIN. Cut any suspicious call.`,
+          hi: `सावधान (${risk_score}/100): PIN डालने पर पैसा आपके खाते से जाएगा। संदिग्ध कॉल काट दें।`,
+          mr: `सावधान (${risk_score}/100): PIN टाकल्यास पैसे तुमच्या खात्यातून जातील. संशयास्पद कॉल कट करा.`,
+        };
+
+  const warning_titles =
+    decision === 'block'
+      ? {
+          en: 'Stop! This may be a scam',
+          hi: 'रुकिए! यह धोखा हो सकता है',
+          mr: 'थांबा! ही फसवणूक असू शकते',
+        }
+      : {
+          en: 'Please check before you pay',
+          hi: 'पैसे भेजने से पहले जाँच लें',
+          mr: 'पैसे देण्यापूर्वी तपासा',
+        };
+
+  const localizedReasons = {
+    en: [
+      callScore > 0 ? 'You are on a phone call right now' : 'No active call detected',
+      amountContext,
+      collectScore > 0 ? 'This is a request to TAKE money from you, not give it' : 'Outbound UPI send',
+    ],
+    hi: [
+      callScore > 0 ? 'आप अभी फ़ोन कॉल पर हैं' : 'कोई सक्रिय कॉल नहीं है',
+      amountContext,
+      collectScore > 0 ? 'यह आपसे पैसे लेने की रिक्वेस्ट है, देने की नहीं' : 'सामान्य UPI भुगतान',
+    ],
+    mr: [
+      callScore > 0 ? 'तुम्ही आत्ता फोन कॉलवर आहात' : 'सक्रिय कॉल नाही',
+      amountContext,
+      collectScore > 0 ? 'ही तुमच्याकडून पैसे घेण्याची विनंती आहे, देण्याची नाही' : 'सामान्य UPI पेमेंट',
+    ],
+  };
+
   return {
     transaction_id: txnId,
     risk_score,
     decision,
     scam_type:
       decision === 'block'
-        ? 'High-Risk Social Engineering'
+        ? 'high risk social engineering'
         : decision === 'warn'
-        ? 'Suspicious Payment Pattern'
-        : 'Normal Transfer',
-    confidence: decision === 'block' ? 92 : decision === 'warn' ? 84 : 95,
-    top_reasons: [
-      callScore > 0 ? 'Active call or screen share detected' : 'No active call detected',
-      amountContext,
-      collectScore > 0 ? 'Incoming collect request' : 'Standard outbound transfer',
-    ],
-    warning_text:
-      decision === 'pass'
-        ? {
-            en: 'Payment verified safe. Low risk across all 7 fraud signals.',
-            hi: 'यह भुगतान सुरक्षित है। सभी 7 सुरक्षा संकेतों में जोखिम कम है।',
-            mr: 'हा व्यवहार सुरक्षित आहे. सर्व ७ सुरक्षा संकेतांमध्ये धोका कमी आहे.',
-          }
-        : {
-            en: `High risk (${risk_score}/100): Do not pay or approve collect requests under call pressure.`,
-            hi: `सावधान (${risk_score}/100): कॉल पर किसी के कहने पर पैसे न भेजें और न ही कलेक्ट रिक्वेस्ट स्वीकार करें।`,
-            mr: `सावधान (${risk_score}/100): कॉलवर कोणाच्याही सांगण्यावरून पैसे पाठवू नका किंवा कलेक्ट विनंती स्वीकारू नका.`,
-          },
+        ? 'suspicious payment pattern'
+        : 'none',
+    top_reasons: localizedReasons[lang] || localizedReasons.en,
+    localized_reasons: localizedReasons,
+    warning_title: warning_titles[lang] || warning_titles.en,
+    warning_titles,
+    warning_text,
     signals: [
       { key: 'call_state', name: 'Active call & screen share', score: callScore, detail: req.context?.call_state || 'idle' },
       { key: 'collect_request_risk', name: 'Collect request direction', score: collectScore, detail: req.mode === 'collect' ? 'Collect request' : 'Outbound send' },
       { key: 'amount_anomaly', name: 'Amount anomaly', score: amountScore, detail: amountContext },
-      { key: 'payee_reputation', name: 'Payee & intent reputation', score: repScore, detail: suspicious ? 'Suspicious keywords matched' : 'No prior flags' },
+      { key: 'payee_reputation', name: 'Payee & text signals', score: repScore, detail: suspicious ? 'Scam keywords matched' : 'No prior flags' },
       { key: 'time_of_day', name: 'Time-of-day risk', score: timeScore, detail: `Hour ${req.context?.hour_of_day ?? 14}:00` },
-      { key: 'mule_network_score', name: 'Mule graph fan-in', score: muleScore, detail: muleScore > 5 ? 'High fan-in VPA' : 'Normal' },
-      { key: 'tx_velocity', name: 'Keystroke cadence (minor signal)', score: speedScore, detail: `${req.context?.typing_speed_ms ?? 200} ms/key`, minor: true },
+      { key: 'mule_network_score', name: 'Mule graph fan-in', score: muleScore, detail: muleScore > 5 ? 'Flagged mule pattern' : 'Normal' },
+      { key: 'tx_velocity', name: 'Confirmation cadence', score: speedScore, detail: `${req.context?.typing_speed_ms ?? 200} ms/key`, minor: true },
     ],
-    cooloff_seconds: decision === 'pass' ? 0 : 30,
+    cooloff_seconds: decision === 'block' ? 30 : 0,
     source: 'mock',
+    latency_ms: 1,
+    llm_used: false,
+    audio_urls: {},
+    ...(lang ? {} : {}),
   };
 }
 
-function mapBackendCheckResponse(data, req, lang) {
+function mapBackendCheckResponse(data, lang) {
   const decision = data.decision === 'hard_stop' ? 'block' : data.decision;
   const reasons = Array.isArray(data.reasons) ? data.reasons : [];
   const topReasons = reasons.map((r) => r.label);
-  const warningMsg = data.warning?.message || 'Payment verified safe. Low risk across all signals.';
+  const warningMsg =
+    data.warning?.message || 'Payment verified safe. Low risk across all signals.';
+  const warningTitle =
+    data.warning?.title ||
+    (decision === 'block' ? 'Stop! This may be a scam' : 'Please check before you pay');
   const audioUrl = data.warning?.audio_url
     ? data.warning.audio_url.startsWith('http')
       ? data.warning.audio_url
       : `${API_BASE}${data.warning.audio_url}`
     : undefined;
 
+  const mappedSignals = reasons.map((r) => ({
+    key: r.code || 'signal',
+    name: (r.code || 'Signal').replace(/_/g, ' '),
+    score: Math.round((r.weight || 0.05) * 100),
+    detail: r.label,
+  }));
+
   return {
     transaction_id: data.txn_id,
     risk_score: data.risk_score,
     decision,
     scam_type: (data.scam_type || 'unknown').replace(/_/g, ' '),
-    confidence: Math.max(82, Math.min(99, data.risk_score + 6)),
-    top_reasons: topReasons.length ? topReasons : ['Evaluated by FastAPI ML + Rules engine'],
+    top_reasons: topReasons.length ? topReasons : ['Evaluated by Rust ML + Rules engine'],
+    localized_reasons: topReasons.length ? { [lang]: topReasons } : {},
+    warning_title: warningTitle,
+    warning_titles: { [lang]: warningTitle },
     warning_text: {
-      en: lang === 'en' ? warningMsg : warningMsg,
-      hi: lang === 'hi' ? warningMsg : warningMsg,
-      mr: lang === 'mr' ? warningMsg : warningMsg,
+      en: lang === 'en' ? warningMsg : '',
+      hi: lang === 'hi' ? warningMsg : '',
+      mr: lang === 'mr' ? warningMsg : '',
+      [lang]: warningMsg,
     },
-    signals: reasons.map((r) => ({
-      key: r.code || 'signal',
-      name: (r.code || 'Signal').replace(/_/g, ' '),
-      score: Math.round((r.weight || 0.1) * 100),
-      detail: r.label,
-    })),
+    audio_urls: audioUrl ? { [lang]: audioUrl } : {},
+    localized_signals: { [lang]: mappedSignals },
+    signals: mappedSignals,
     audio_url: audioUrl,
-    cooloff_seconds: data.cooloff_seconds ?? (decision === 'block' ? 30 : 0),
-    source: 'fastapi',
+    cooloff_seconds: data.cooloff_seconds ?? 0,
+    llm_used: Boolean(data.llm_used),
+    latency_ms: data.latency_ms,
+    source: 'rust',
   };
 }
 
 export async function checkPayment(payload, lang = 'en') {
   try {
+    const ttc =
+      payload.context?.time_to_confirm_ms ??
+      Math.max(500, (payload.context?.typing_speed_ms || 200) * 15);
     const backendBody = {
-      user_id: 'u_demo_1',
+      user_id: DEMO_USER_ID,
       payee_vpa: payload.payee_upi,
       payee_name: payload.payee_name || null,
       amount: Number(payload.amount),
       txn_type: payload.mode,
-      note: payload.note || null,
-      shared_message: null,
+      note: payload.note?.trim() ? payload.note.trim() : null,
+      shared_message: payload.shared_message?.trim() ? payload.shared_message.trim() : null,
       context: {
         on_active_call: payload.context?.call_state !== 'idle',
-        local_time: payload.context?.timestamp || new Date().toISOString(),
-        time_to_confirm_ms: (payload.context?.typing_speed_ms || 200) * 15,
+        local_time: buildLocalTimeIso(payload.context),
+        time_to_confirm_ms: ttc,
       },
       language: lang,
     };
@@ -399,13 +373,91 @@ export async function checkPayment(payload, lang = 'en') {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(backendBody),
     });
-    return mapBackendCheckResponse(data, payload, lang);
+    return mapBackendCheckResponse(data, lang);
   } catch {
-    return buildMockCheckResponse(payload);
+    return buildMockCheckResponse(payload, lang);
+  }
+}
+
+export async function localizeWarning(txnId, lang, current) {
+  if (!current) return current;
+  if (current.source !== 'rust' || !txnId || txnId.startsWith('t_mock_')) {
+    return {
+      ...current,
+      warning_title: current.warning_titles?.[lang] || current.warning_title,
+      top_reasons: current.localized_reasons?.[lang] || current.top_reasons,
+      audio_url: current.audio_urls?.[lang],
+    };
+  }
+  const hasCachedLang =
+    Boolean(current.localized_signals?.[lang]) &&
+    (current.decision === 'pass' || Boolean(current.warning_text?.[lang]));
+  if (hasCachedLang) {
+    return {
+      ...current,
+      warning_title: current.warning_titles?.[lang] || current.warning_title,
+      top_reasons: current.localized_reasons?.[lang] || current.top_reasons,
+      signals: current.localized_signals?.[lang] || current.signals,
+      audio_url: current.audio_urls?.[lang],
+    };
+  }
+  try {
+    const data = await fetchWithTimeout(
+      `${API_BASE}/api/v1/checks/${encodeURIComponent(txnId)}/warning?language=${encodeURIComponent(lang)}`
+    );
+    const msg =
+      data.warning?.message ||
+      (current.decision === 'pass' ? '' : current.warning_text?.[lang] || '');
+    const title = data.warning?.title || current.warning_titles?.[lang] || current.warning_title;
+    const audioUrl = data.warning?.audio_url
+      ? data.warning.audio_url.startsWith('http')
+        ? data.warning.audio_url
+        : `${API_BASE}${data.warning.audio_url}`
+      : undefined;
+    const reasons = Array.isArray(data.reasons) ? data.reasons : [];
+    const nextTopReasons = reasons.length ? reasons.map((r) => r.label) : current.top_reasons;
+    const nextSignals = reasons.length
+      ? reasons.map((r) => ({
+          key: r.code || 'signal',
+          name: (r.code || 'Signal').replace(/_/g, ' '),
+          score: Math.round((r.weight || 0.05) * 100),
+          detail: r.label,
+        }))
+      : current.signals;
+    return {
+      ...current,
+      warning_title: title,
+      warning_titles: {
+        ...current.warning_titles,
+        ...(title ? { [lang]: title } : {}),
+      },
+      warning_text: {
+        ...current.warning_text,
+        ...(msg ? { [lang]: msg } : {}),
+      },
+      audio_urls: {
+        ...current.audio_urls,
+        ...(audioUrl ? { [lang]: audioUrl } : {}),
+      },
+      audio_url: audioUrl,
+      top_reasons: nextTopReasons,
+      localized_reasons: {
+        ...current.localized_reasons,
+        [lang]: nextTopReasons,
+      },
+      signals: nextSignals,
+      localized_signals: {
+        ...current.localized_signals,
+        [lang]: nextSignals,
+      },
+    };
+  } catch {
+    return current;
   }
 }
 
 export async function recordPaymentAction(txnId, action) {
+  if (!txnId || txnId.startsWith('t_mock_')) return;
   try {
     await fetchWithTimeout(`${API_BASE}/api/v1/payments/${encodeURIComponent(txnId)}/action`, {
       method: 'POST',
@@ -417,27 +469,135 @@ export async function recordPaymentAction(txnId, action) {
   }
 }
 
-export async function getMetrics(localFallback) {
+export async function submitFeedback(txnId, outcome) {
+  if (!txnId || txnId.startsWith('t_mock_')) return false;
   try {
-    const data = await fetchWithTimeout(`${API_BASE}/api/v1/metrics`);
-    const base = localFallback || INITIAL_METRICS;
-    const totalChecks = data.live?.total_checks ?? 0;
-    const blockedCount = data.live?.by_decision?.hard_stop ?? 0;
-    const warnCount = data.live?.by_decision?.warn ?? 0;
-
-    return {
-      ...base,
-      dataset_label: `Live FastAPI + ML model (${data.model?.test_set_size ?? 4000} test txns · ${totalChecks} live checks).`,
-      scam_catch_rate_pct: Number(((data.model?.catch_rate ?? 0.95) * 100).toFixed(1)),
-      false_positive_rate_pct: Number(((data.model?.false_positive_rate ?? 0.017) * 100).toFixed(1)),
-      scams_caught: Math.max(base.scams_caught, blockedCount + warnCount),
-    };
+    await fetchWithTimeout(`${API_BASE}/api/v1/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ txn_id: txnId, outcome }),
+    });
+    return true;
   } catch {
-    return localFallback || INITIAL_METRICS;
+    return false;
   }
 }
 
-export async function submitComplaint(payload) {
+export async function setDpdpConsent(consent, userId = DEMO_USER_ID) {
+  try {
+    await fetchWithTimeout(`${API_BASE}/api/v1/consent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId, consent }),
+    });
+  } catch {
+    // Non-blocking if offline
+  }
+}
+
+function formatIsoTime(iso) {
+  try {
+    const d = new Date(iso);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    }
+  } catch {
+    // ignore
+  }
+  return iso || '--:--';
+}
+
+export async function getMetrics(localFallback) {
+  const base = localFallback || INITIAL_METRICS;
+  try {
+    const [data, recentData] = await Promise.all([
+      fetchWithTimeout(`${API_BASE}/api/v1/metrics`),
+      fetchWithTimeout(`${API_BASE}/api/v1/checks?limit=12`).catch(() => ({ items: [] })),
+    ]);
+
+    const totalChecks = data.live?.total_checks ?? 0;
+    const blockedCount = data.live?.by_decision?.hard_stop ?? 0;
+    const warnCount = data.live?.by_decision?.warn ?? 0;
+    const items = Array.isArray(recentData?.items) ? recentData.items : [];
+
+    const recent_decisions = items.map((item) => ({
+      transaction_id: item.txn_id,
+      timestamp: formatIsoTime(item.created_at),
+      payee_upi: item.payee_vpa,
+      amount: item.amount,
+      risk_score: item.risk_score,
+      decision: item.decision === 'hard_stop' ? 'block' : item.decision,
+      mode: item.txn_type,
+      why_flagged: item.top_reason,
+      scam_type: (item.scam_type || 'unknown').replace(/_/g, ' '),
+      user_action: item.user_action ?? null,
+      feedback_outcome: item.feedback_outcome ?? null,
+    }));
+
+    const amountProtected = items
+      .filter((i) => i.decision !== 'pass' && i.user_action !== 'proceeded')
+      .reduce((acc, i) => acc + (Number(i.amount) || 0), 0);
+
+    return {
+      ...base,
+      dataset_label: `Live Rust ML engine (${data.model?.test_set_size ?? 4000} test txns · ${totalChecks} live checks · ${data.live?.avg_latency_ms ?? 0}ms avg).`,
+      scam_catch_rate_pct: Number(((data.model?.catch_rate ?? 0.907) * 100).toFixed(1)),
+      false_positive_rate_pct: Number(((data.model?.false_positive_rate ?? 0.0348) * 100).toFixed(1)),
+      precision_pct: Number(((data.model?.precision ?? 0.824) * 100).toFixed(1)),
+      scams_caught: blockedCount + warnCount,
+      amount_protected_inr: amountProtected || base.amount_protected_inr,
+      recent_decisions: recent_decisions.length ? recent_decisions : base.recent_decisions,
+      live: {
+        total_checks: totalChecks,
+        by_decision: data.live?.by_decision || { pass: 0, warn: 0, hard_stop: 0 },
+        cancelled_after_warning: data.live?.cancelled_after_warning ?? 0,
+        proceeded_after_warning: data.live?.proceeded_after_warning ?? 0,
+        avg_latency_ms: data.live?.avg_latency_ms ?? 0,
+        llm_call_rate: data.live?.llm_call_rate ?? 0,
+        mule_accounts_flagged: data.mule_accounts_flagged ?? 0,
+      },
+    };
+  } catch {
+    return base;
+  }
+}
+
+function mapComplaintRecord(data, fallbackMeta = {}) {
+  const created = data.created_at ? formatIsoTime(data.created_at) : new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  return {
+    complaint_id: data.complaint_id,
+    portal_ref_1930: data.complaint_id.toUpperCase(),
+    transaction_id: data.evidence?.txn_id || fallbackMeta.transaction_id || '',
+    payee_upi: data.evidence?.payee_vpa || fallbackMeta.payee_upi || '',
+    amount: data.evidence?.amount ?? fallbackMeta.amount ?? 0,
+    category: (data.evidence?.scam_type || fallbackMeta.category || 'unknown').replace(/_/g, ' '),
+    lost_money: fallbackMeta.lost_money ?? false,
+    status: data.status || 'draft',
+    filed_at: created,
+    ai_draft: data.draft_text,
+    steps: (data.next_steps || []).map((step) => ({
+      label: step,
+      time: created,
+      done: true,
+    })),
+  };
+}
+
+export async function listComplaints(userId = DEMO_USER_ID) {
+  try {
+    const data = await fetchWithTimeout(
+      `${API_BASE}/api/v1/complaints?user_id=${encodeURIComponent(userId)}`
+    );
+    if (Array.isArray(data?.items)) {
+      return data.items.map((item) => mapComplaintRecord(item));
+    }
+  } catch {
+    // Offline or unreachable
+  }
+  return [];
+}
+
+export async function submitComplaint(payload, lang = 'en') {
   const now = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   try {
     const data = await fetchWithTimeout(`${API_BASE}/api/v1/complaints`, {
@@ -446,28 +606,14 @@ export async function submitComplaint(payload) {
       body: JSON.stringify({
         txn_id: payload.transaction_id,
         victim_statement: payload.description,
-        language: 'en',
+        language: lang || 'en',
       }),
     });
-
-    return {
-      complaint_id: data.complaint_id,
-      portal_ref_1930: data.complaint_id.toUpperCase(),
-      transaction_id: data.evidence?.txn_id || payload.transaction_id,
-      payee_upi: data.evidence?.payee_vpa || payload.payee_upi,
-      amount: data.evidence?.amount || payload.amount,
-      category: data.evidence?.scam_type || payload.category,
-      lost_money: payload.lost_money,
-      status: data.status || 'draft',
-      filed_at: now,
-      ai_draft: data.draft_text,
-      steps: (data.next_steps || []).map((step) => ({
-        label: step,
-        time: now,
-        done: true,
-      })),
-    };
-  } catch {
+    return mapComplaintRecord(data, payload);
+  } catch (err) {
+    if (err instanceof ApiHttpError && err.status >= 400 && err.status < 500) {
+      throw err;
+    }
     const suffix = Math.floor(100000 + Math.random() * 900000);
     const statusText = payload.lost_money
       ? 'Funds debited — bank lien & freeze requested'
@@ -497,7 +643,7 @@ export async function submitComplaint(payload) {
         { label: 'Device & call-state evidence attached', time: now, done: true },
         { label: 'Beneficiary bank notified for VPA review', time: now, done: true },
         { label: `Payee ${payload.payee_upi} flagged in mule DB`, time: now, done: true },
-        { label: '1930 portal status: Acknowledged (mock)', time: 'Queued', done: true },
+        { label: '1930 portal status: Draft ready (offline)', time: 'Ready', done: true },
       ],
     };
   }

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, PhoneCall, RotateCcw, ShieldAlert, Volume2, VolumeX, X } from 'lucide-react';
+import { UI_STRINGS } from '../lib/i18n';
 import type { PaymentCheckResponse, VoiceLang } from '../types/scamshield';
 
 interface ScamShieldModalProps {
@@ -10,6 +11,7 @@ interface ScamShieldModalProps {
   lang: VoiceLang;
   onLangChange: (lang: VoiceLang) => void;
   isMuted: boolean;
+  audioStatus: 'idle' | 'playing' | 'blocked';
   onToggleMute: () => void;
   onReplayVoice: (lang: VoiceLang) => void;
   onCancel: () => void;
@@ -25,20 +27,17 @@ export function ScamShieldModal({
   lang,
   onLangChange,
   isMuted,
+  audioStatus,
   onToggleMute,
   onReplayVoice,
   onCancel,
   onProceedAnyway,
   onReportFraud,
 }: ScamShieldModalProps) {
-  const [secondsLeft, setSecondsLeft] = useState<number>(result.cooloff_seconds || 30);
+  const t = UI_STRINGS[lang];
+  const initialCooloff = result.cooloff_seconds ?? 0;
+  const [secondsLeft, setSecondsLeft] = useState<number>(initialCooloff);
   const [familyNotified, setFamilyNotified] = useState(false);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  useEffect(() => {
-    setSecondsLeft(result.cooloff_seconds || 30);
-    setFamilyNotified(false);
-  }, [result]);
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -48,22 +47,25 @@ export function ScamShieldModal({
     return () => window.clearInterval(id);
   }, [secondsLeft]);
 
-  useEffect(() => {
-    return () => {
-      window.speechSynthesis?.cancel();
-      audioRef.current?.pause();
-    };
-  }, []);
-
   const handleCallFamily = () => {
     setFamilyNotified(true);
-    // Also trigger tel: on mobile devices without navigating away
     const link = document.createElement('a');
     link.href = 'tel:';
     link.click();
   };
 
   const isBlock = result.decision === 'block';
+  const warningTitle =
+    result.warning_titles?.[lang] ||
+    result.warning_title ||
+    (isBlock ? t.modalPausedTitle : t.modalWarnTitle);
+  const warningText =
+    result.warning_text[lang] ||
+    result.warning_text.en ||
+    result.warning_text.hi ||
+    result.warning_text.mr ||
+    '';
+  const reasonsList = result.localized_reasons?.[lang] || result.top_reasons;
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scamshield-modal-title">
@@ -80,14 +82,14 @@ export function ScamShieldModal({
                 {result.decision.toUpperCase()} · {result.risk_score}/100
               </span>
               <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)' }}>
-                {result.scam_type} ({result.confidence}%)
+                {result.scam_type}
               </span>
             </div>
             <h2 id="scamshield-modal-title" style={{ fontSize: 'var(--text-xl)', color: 'var(--color-paytm-navy)' }}>
-              {isBlock ? 'Payment paused by ScamShield' : 'Verify before you pay'}
+              {warningTitle}
             </h2>
             <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-muted)', marginTop: '4px' }}>
-              ₹{amount.toLocaleString('en-IN')} to {payeeName} ({payeeUpi})
+              ₹{amount.toLocaleString('en-IN')} → {payeeName || payeeUpi} ({payeeUpi})
             </p>
           </div>
           <button
@@ -137,7 +139,7 @@ export function ScamShieldModal({
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
               >
                 <RotateCcw size={13} />
-                Replay
+                {t.modalReplay}
               </button>
               <button
                 type="button"
@@ -147,30 +149,57 @@ export function ScamShieldModal({
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
               >
                 {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                {isMuted ? 'Muted' : 'Mute'}
+                {isMuted ? t.modalMuted : t.modalMute}
               </button>
             </div>
           </div>
 
+          {!isMuted && audioStatus === 'blocked' && (
+            <button
+              type="button"
+              className="btn btn--ink"
+              style={{ width: '100%', minHeight: '38px', marginBottom: '10px', fontSize: 'var(--text-xs)' }}
+              onClick={() => onReplayVoice(lang)}
+            >
+              <Volume2 size={15} />
+              {t.modalPlayNow}
+            </button>
+          )}
+
+          {!isMuted && audioStatus === 'playing' && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 600,
+                color: 'var(--color-paytm-navy)',
+                marginBottom: '8px',
+              }}
+            >
+              <Volume2 size={14} />
+              <span>{t.modalPlaying}</span>
+            </div>
+          )}
+
           <p style={{ fontSize: 'var(--text-md)', lineHeight: 1.5, color: 'var(--color-ink)', marginBottom: '10px' }}>
-            {result.warning_text[lang]}
+            {warningText}
           </p>
 
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
-            <strong style={{ color: 'var(--color-paytm-navy)' }}>Top reasons:</strong>{' '}
-            {result.top_reasons.join(' · ')}
+            <strong style={{ color: 'var(--color-paytm-navy)' }}>{t.topReasons}</strong>{' '}
+            {reasonsList.join(' · ')}
           </div>
         </div>
 
         <div className="cooloff-box">
           <div>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--color-paytm-navy)' }}>
-              30-second cool-off timer
+              {initialCooloff > 0 ? `${initialCooloff}-${t.modalCooloffTitle}` : t.modalNoCooloffTitle}
             </div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-muted)' }}>
-              {secondsLeft > 0
-                ? 'Take a breath. Hang up any unknown call before continuing.'
-                : 'Cool-off complete. Cancel or verify independently.'}
+              {secondsLeft > 0 ? t.modalCooloffWait : t.modalCooloffDone}
             </div>
           </div>
           <div className="cooloff-timer">{secondsLeft}s</div>
@@ -188,7 +217,7 @@ export function ScamShieldModal({
               fontWeight: 600,
             }}
           >
-            Message sent to family (simulated) — emergency contact notified.
+            {t.modalFamilySent}
           </div>
         )}
 
@@ -198,11 +227,11 @@ export function ScamShieldModal({
             className={isBlock ? 'btn btn--navy' : 'btn btn--card'}
             onClick={onCancel}
           >
-            Cancel &amp; stay safe
+            {t.modalCancel}
           </button>
           <button type="button" className="btn btn--card" onClick={handleCallFamily}>
             <PhoneCall size={15} />
-            Call family
+            {t.modalCallFamily}
           </button>
           <button
             type="button"
@@ -210,10 +239,10 @@ export function ScamShieldModal({
             disabled={secondsLeft > 0}
             onClick={onProceedAnyway}
           >
-            {secondsLeft > 0 ? `Proceed anyway (${secondsLeft}s)` : 'Proceed anyway'}
+            {secondsLeft > 0 ? `${t.modalProceed} (${secondsLeft}s)` : t.modalProceed}
           </button>
           <button type="button" className="btn btn--danger" onClick={onReportFraud}>
-            Report this fraud
+            {t.modalReport}
           </button>
         </div>
       </div>

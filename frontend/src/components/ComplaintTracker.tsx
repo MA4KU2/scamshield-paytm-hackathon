@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Check, Copy, FileWarning, Send } from 'lucide-react';
 import type { ComplaintRecord, ComplaintRequest } from '../types/scamshield';
 
@@ -14,11 +14,18 @@ interface ComplaintTrackerProps {
 }
 
 const SAMPLE_STEPS = [
-  { label: 'Filed with reference NCRP-1930-SAMPLE', time: 'Sample', done: true },
-  { label: 'Device & call-state evidence attached', time: 'Sample', done: true },
-  { label: 'Beneficiary bank notified for VPA review', time: 'Sample', done: true },
-  { label: 'Payee VPA flagged in mule DB', time: 'Sample', done: true },
-  { label: '1930 portal status: Acknowledged (mock)', time: 'Sample', done: true },
+  { label: 'Call 1930 (National Cybercrime Helpline) immediately', time: 'Step 1', done: true },
+  { label: 'Submit generated draft at cybercrime.gov.in', time: 'Step 2', done: true },
+  { label: 'Inform your bank to raise a UPI dispute & lien', time: 'Step 3', done: true },
+];
+
+const CATEGORY_OPTIONS = [
+  'collect request scam',
+  'fake customer care',
+  'kyc scam',
+  'digital arrest',
+  'impersonation',
+  'unknown',
 ];
 
 export function ComplaintTracker({
@@ -26,33 +33,24 @@ export function ComplaintTracker({
   prefill,
   onSubmitComplaint,
 }: ComplaintTrackerProps) {
-  const [txnId, setTxnId] = useState(prefill?.transaction_id ?? 'TXN-904218');
-  const [payeeUpi, setPayeeUpi] = useState(prefill?.payee_upi ?? 'cbi.verify.dept@okaxis');
-  const [amount, setAmount] = useState(String(prefill?.amount ?? 48500));
-  const [category, setCategory] = useState(prefill?.category ?? 'Digital Arrest Impersonation');
+  const [txnId, setTxnId] = useState(prefill?.transaction_id ?? '');
+  const [payeeUpi, setPayeeUpi] = useState(prefill?.payee_upi ?? 'cbi.verify.cell@okicici');
+  const [amount, setAmount] = useState(String(prefill?.amount ?? 48000));
+  const [category, setCategory] = useState(prefill?.category ?? 'digital arrest');
   const [lostMoney, setLostMoney] = useState(false);
   const [description, setDescription] = useState(
-    'ScamShield blocked this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
+    'ScamShield flagged this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (prefill) {
-      setTxnId(prefill.transaction_id);
-      setPayeeUpi(prefill.payee_upi);
-      setAmount(String(prefill.amount));
-      if (prefill.category) setCategory(prefill.category);
-    }
-  }, [prefill]);
 
   const handleLostMoneyChange = (lost: boolean) => {
     setLostMoney(lost);
     setDescription(
       lost
         ? 'Money was debited from my account under call pressure. Requesting immediate 1930 cybercrime lien and bank freeze.'
-        : 'ScamShield blocked this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
+        : 'ScamShield flagged this suspicious transfer in time. Reporting the caller and suspect VPA so other users stay safe.'
     );
   };
 
@@ -62,7 +60,7 @@ export function ComplaintTracker({
 
     const numAmount = Number(amount);
     if (!txnId.trim() || !payeeUpi.trim() || !description.trim()) {
-      setErrorMsg('Please fill in all required fields.');
+      setErrorMsg('Please run a payment check first or fill in Transaction ID, UPI ID, and incident summary.');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+$/.test(payeeUpi.trim())) {
@@ -83,8 +81,14 @@ export function ComplaintTracker({
         category,
         lost_money: lostMoney,
         description: description.trim(),
-        evidence_summary: 'Captured call state, typing cadence, and 7-signal risk profile',
+        evidence_summary: 'Captured call state, confirmation cadence, and ML/LLM risk profile',
       });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not generate complaint draft. Check that the Transaction ID exists.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -96,17 +100,21 @@ export function ComplaintTracker({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const categories = CATEGORY_OPTIONS.includes(category)
+    ? CATEGORY_OPTIONS
+    : [category, ...CATEGORY_OPTIONS];
+
   return (
     <div className="workbench-grid">
       <section className="stock">
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
           <FileWarning size={18} color="var(--color-paytm-navy)" />
           <h2 className="section-title" style={{ marginBottom: 0 }}>
-            Report fraud to 1930
+            Draft 1930 cybercrime complaint
           </h2>
         </div>
         <p className="section-sub">
-          Submits complaint and device context evidence to the Fraud Agent for mock 1930 cybercrime filing.
+          Generates a cybercrime.gov.in draft &amp; evidence pack for you to submit. Nothing is auto-filed to government portals.
         </p>
 
         <form className="form-grid" onSubmit={handleSubmit} noValidate>
@@ -134,9 +142,10 @@ export function ComplaintTracker({
 
           <div className="form-row-2">
             <label className="field">
-              <span className="field__label">Transaction ID</span>
+              <span className="field__label">Transaction ID (from payment check)</span>
               <input
                 className="field__input field__input--mono"
+                placeholder="t_01..."
                 value={txnId}
                 onChange={(e) => setTxnId(e.target.value)}
                 required
@@ -172,16 +181,17 @@ export function ComplaintTracker({
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
               >
-                <option>Digital Arrest Impersonation</option>
-                <option>OLX QR / Collect Trap</option>
-                <option>KYC Impersonation</option>
-                <option>Mule Network Payout</option>
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
 
           <label className="field">
-            <span className="field__label">Incident summary</span>
+            <span className="field__label">Victim statement</span>
             <textarea
               className="field__textarea"
               value={description}
@@ -198,15 +208,15 @@ export function ComplaintTracker({
 
           <button type="submit" className="btn btn--navy btn--full" disabled={submitting}>
             <Send size={16} />
-            {submitting ? 'Filing with mock 1930 portal...' : 'File complaint & attach evidence'}
+            {submitting ? 'Generating complaint draft...' : 'Generate 1930 draft & evidence pack'}
           </button>
         </form>
       </section>
 
       <section className="stock">
-        <h2 className="section-title">After-fraud status tracker</h2>
+        <h2 className="section-title">Complaint drafts &amp; next steps</h2>
         <p className="section-sub">
-          Simulated status from mock 1930 portal.
+          Persisted in Rust backend SQLite for your review and submission.
         </p>
 
         {complaints.length === 0 ? (
@@ -219,7 +229,7 @@ export function ComplaintTracker({
             }}
           >
             <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)', marginBottom: '10px' }}>
-              Sample 1930 filing timeline (submit a report on the left to create a live ticket)
+              Check a payment first, then generate a draft on the left
             </div>
             <div className="timeline-list">
               {SAMPLE_STEPS.map((step) => (
@@ -262,7 +272,7 @@ export function ComplaintTracker({
                     </div>
                   </div>
                   <span className="timeline-badge timeline-badge--done">
-                    {c.lost_money ? 'Lien requested' : 'Prevented'}
+                    {c.status}
                   </span>
                 </div>
 
@@ -272,7 +282,7 @@ export function ComplaintTracker({
                       <span
                         className={`timeline-badge ${step.done ? 'timeline-badge--done' : ''}`}
                       >
-                        {step.done ? 'Done' : 'Queued'}
+                        {step.done ? 'Next' : 'Queued'}
                       </span>
                       <div>
                         <div style={{ fontSize: 'var(--text-xs)', fontWeight: 500 }}>
@@ -296,7 +306,7 @@ export function ComplaintTracker({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                     <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-paytm-navy)' }}>
-                      AI-drafted 1930 complaint
+                      1930 / cybercrime.gov.in complaint draft
                     </span>
                     <button
                       type="button"
