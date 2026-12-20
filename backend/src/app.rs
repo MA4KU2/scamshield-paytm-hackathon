@@ -35,7 +35,8 @@ impl AppState {
         let _ = fs::create_dir_all(&cfg.audio_dir);
         let model = ModelEngine::from_artifacts(&cfg.artifacts_dir);
         let llm = custom_llm.unwrap_or_else(|| LlmClient::from_config(&cfg));
-        let tts = TtsClient::new(cfg.audio_dir.clone(), cfg.tts_enabled, cfg.tts_timeout_s);
+        let tts = TtsClient::new(cfg.audio_dir.clone(), cfg.tts_enabled, cfg.tts_timeout_s)
+        .with_elevenlabs(&cfg.elevenlabs);
         Self {
             config: Arc::new(cfg),
             model: Arc::new(model),
@@ -136,7 +137,15 @@ pub fn build_router(state: AppState) -> Router {
             "/checks/{txn_id}/warning",
             get(routes::checks::localize_warning),
         )
+        .route(
+            "/checks/{txn_id}/agent-session",
+            post(routes::voice_agent::start_agent_session),
+        )
         .route("/consent", post(routes::checks::set_consent))
+        .route(
+            "/users/{user_id}/data",
+            axum::routing::delete(routes::checks::erase_user_data),
+        )
         .fallback(api_not_found)
         .method_not_allowed_fallback(api_method_not_allowed);
 

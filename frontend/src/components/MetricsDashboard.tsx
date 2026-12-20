@@ -88,7 +88,7 @@ export function MetricsDashboard({
       <section className="stock">
         <h3 className="section-title">Recent decision log</h3>
         <p className="section-sub">
-          Boundary rule: &gt;70 block (hard_stop) | 40–70 warn | &lt;40 pass. Persisted in SQLite.
+          Boundary rule: &gt;70 hard stop + cool-off (never a full block) | 40–70 warn | &lt;40 pass. Persisted in SQLite.
         </p>
 
         {metrics.recent_decisions.length === 0 ? (

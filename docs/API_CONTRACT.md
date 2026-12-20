@@ -189,13 +189,41 @@ The frontend's demo controller loads these and fires them through `/check-paymen
 
 ## 7. Health
 
-`GET /api/v1/health` → `{ "ok": true, "model_loaded": true, "llm_available": true, "demo_mode": true }`
+`GET /api/v1/health` → `{ "ok": true, "model_loaded": true, "llm_available": true, "demo_mode": true, "elevenlabs_tts": false, "voice_agent_available": false }`
+
+`elevenlabs_tts` is true when warnings are voiced by ElevenLabs; `voice_agent_available` is true when the live voice assistant (section 8) is configured.
+
+## 8. Live voice assistant (ElevenLabs)
+
+`POST /api/v1/checks/{txn_id}/agent-session` with body `{ "language": "hi" }` (`language` optional, defaults to the check's language).
+
+```json
+{
+  "conversation_token": "<short-lived ElevenLabs WebRTC token>",
+  "server_location": "us",
+  "language": "hi",
+  "first_message": "नमस्ते, मैं स्कैमशील्ड की सुरक्षा सहायक हूँ। ...",
+  "dynamic_variables": {
+    "decision": "hard stop", "risk_score": 88, "scam_type": "digital arrest",
+    "amount_inr": "₹48,000", "payee_name": "CBI Verification Cell",
+    "reasons": "...", "cooloff_seconds": 30, "language_name": "Hindi"
+  }
+}
+```
+
+Errors: `404 TXN_NOT_FOUND`, `403 CONSENT_REQUIRED` (user has not allowed AI processing), `503 VOICE_AGENT_NOT_CONFIGURED`, `502 VOICE_AGENT_UNAVAILABLE`.
+The browser passes the token, `dynamic_variables`, `language` and `first_message` to `Conversation.startSession` from `@elevenlabs/client`. The ElevenLabs API key never leaves the server, and no user id, UPI note or forwarded message is sent to the agent.
+
+## 9. Data rights (DPDP Act)
+
+`DELETE /api/v1/users/{user_id}/data` → `{ "ok": true, "deleted_rows": 42 }`. Deletes every check, action, feedback, complaint, report and payment-history row for the user, and the user record. Retention runs automatically at server start and every 6 hours (see `backend/PRIVACY.md`).
 
 ## Static files
 
-`GET /static/audio/{hash}.mp3` → pre-generated voice warning audio.
+`GET /static/audio/{hash}.mp3` → voice warning audio. ElevenLabs clips are named `el_{hash}.mp3`; gTTS clips `{hash}.mp3`.
 
 ---
 
 ## Changelog
 - v1 (2026-12-17): initial frozen contract.
+- v1.1 (2026-12-20): additive only. Health gains `elevenlabs_tts` and `voice_agent_available`; new voice-assistant and data-erasure endpoints; LLM text processing and AI complaint drafting now require DPDP consent.

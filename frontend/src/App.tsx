@@ -22,6 +22,7 @@ import {
   checkPayment,
   DEMO_SCENARIOS,
   getDemoScenarios,
+  getHealth,
   getMetrics,
   INITIAL_METRICS,
   listComplaints,
@@ -182,6 +183,11 @@ export function App() {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
     };
+  }, []);
+
+  const [voiceAgentAvailable, setVoiceAgentAvailable] = useState(false);
+  useEffect(() => {
+    getHealth().then((h) => setVoiceAgentAvailable(Boolean(h?.voice_agent_available)));
   }, []);
 
   useEffect(() => {
@@ -900,7 +906,7 @@ export function App() {
                     <span className="score-band">READY</span>
                   )}
                   <div style={{ fontSize: 'var(--text-xs)', opacity: 0.82, marginTop: '6px' }}>
-                    &gt;70 block · 40–70 warn · &lt;40 pass
+                    &gt;70 hard stop · 40–70 warn · &lt;40 pass
                   </div>
                 </div>
               </div>
@@ -1067,6 +1073,7 @@ export function App() {
         <ScamShieldModal
           key={lastResult.transaction_id}
           result={lastResult}
+          voiceAgentAvailable={voiceAgentAvailable}
           payeeName={payeeName}
           payeeUpi={payeeUpi}
           amount={Number(amount) || 0}

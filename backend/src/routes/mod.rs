@@ -5,3 +5,4 @@ pub mod feedback;
 pub mod health;
 pub mod metrics;
 pub mod payments;
+pub mod voice_agent;

@@ -20,6 +20,23 @@ export function localizeWarning(
 ): Promise<PaymentCheckResponse>;
 export function recordPaymentAction(txnId: string, action: 'cancelled' | 'proceeded'): Promise<void>;
 export function submitFeedback(txnId: string, outcome: 'scam' | 'legit'): Promise<boolean>;
+export interface VoiceAgentSession {
+  conversation_token: string;
+  server_location: 'us' | 'eu-residency' | 'in-residency' | 'global';
+  language: VoiceLang;
+  first_message: string;
+  dynamic_variables: Record<string, string | number | boolean>;
+}
+export interface HealthInfo {
+  ok: boolean;
+  model_loaded: boolean;
+  llm_available: boolean;
+  demo_mode: boolean;
+  elevenlabs_tts?: boolean;
+  voice_agent_available?: boolean;
+}
+export function startVoiceAgentSession(txnId: string, lang: VoiceLang): Promise<VoiceAgentSession>;
+export function getHealth(): Promise<HealthInfo | null>;
 export function setDpdpConsent(consent: boolean, userId?: string): Promise<void>;
 export function getMetrics(localFallback?: MetricsResponse): Promise<MetricsResponse>;
 export function listComplaints(userId?: string): Promise<ComplaintRecord[]>;

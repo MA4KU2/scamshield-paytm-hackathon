@@ -17,6 +17,8 @@ pub struct Config {
     pub llm_timeout_s: f64,
     pub tts_enabled: bool,
     pub tts_timeout_s: f64,
+    /// ElevenLabs (natural multilingual TTS + live voice agent). All optional.
+    pub elevenlabs: ElevenLabsConfig,
     pub db_path: PathBuf,
     pub cache_dir: PathBuf,
     pub artifacts_dir: PathBuf,
@@ -28,6 +30,68 @@ pub struct Config {
     pub host: String,
     pub port: u16,
     pub frontend_dist: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ElevenLabsConfig {
+    pub api_key: Option<String>,
+    /// e.g. https://api.elevenlabs.io (or a data-residency host such as the India one).
+    pub base_url: String,
+    pub voice_id: String,
+    pub tts_model: String,
+    /// Speaking speed (0.7-1.2). Slightly slower than normal is easier to follow for older users.
+    pub speed: f64,
+    pub timeout_s: f64,
+    /// Agent created with `cargo run --bin create_voice_agent`.
+    pub agent_id: Option<String>,
+    /// Passed to the browser SDK (`us`, `eu-residency`, `in-residency`, `global`).
+    pub server_location: String,
+}
+
+impl Default for ElevenLabsConfig {
+    fn default() -> Self {
+        Self {
+            api_key: None,
+            base_url: "https://api.elevenlabs.io".to_string(),
+            voice_id: "cjVigY5qzO86Huf0OWal".to_string(),
+            tts_model: "eleven_v4_turbo".to_string(),
+            speed: 0.9,
+            timeout_s: 8.0,
+            agent_id: None,
+            server_location: "us".to_string(),
+        }
+    }
+}
+
+impl ElevenLabsConfig {
+    pub fn from_env() -> Self {
+        let d = Self::default();
+        Self {
+            api_key: non_empty_env("ELEVENLABS_API_KEY"),
+            base_url: non_empty_env("ELEVENLABS_BASE_URL")
+                .map(|s| s.trim_end_matches('/').to_string())
+                .unwrap_or(d.base_url),
+            voice_id: non_empty_env("ELEVENLABS_VOICE_ID").unwrap_or(d.voice_id),
+            tts_model: non_empty_env("ELEVENLABS_TTS_MODEL").unwrap_or(d.tts_model),
+            speed: non_empty_env("ELEVENLABS_SPEED")
+                .and_then(|s| s.parse::<f64>().ok())
+                .map(|v| v.clamp(0.7, 1.2))
+                .unwrap_or(d.speed),
+            timeout_s: non_empty_env("ELEVENLABS_TIMEOUT_S")
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(d.timeout_s),
+            agent_id: non_empty_env("ELEVENLABS_AGENT_ID"),
+            server_location: non_empty_env("ELEVENLABS_SERVER_LOCATION").unwrap_or(d.server_location),
+        }
+    }
+
+    pub fn tts_enabled(&self) -> bool {
+        self.api_key.is_some()
+    }
+
+    pub fn agent_enabled(&self) -> bool {
+        self.api_key.is_some() && self.agent_id.is_some()
+    }
 }
 
 fn parse_bool(val: Option<String>, default: bool) -> bool {
@@ -138,6 +202,7 @@ impl Config {
             tts_timeout_s: non_empty_env("TTS_TIMEOUT_S")
                 .and_then(|s| s.parse::<f64>().ok())
                 .unwrap_or(4.0),
+            elevenlabs: ElevenLabsConfig::from_env(),
             db_path: resolve_path(
                 &backend_dir,
                 non_empty_env("DB_PATH"),

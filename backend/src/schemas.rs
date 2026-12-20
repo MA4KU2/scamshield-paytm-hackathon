@@ -418,6 +418,39 @@ pub struct HealthResponse {
     pub model_loaded: bool,
     pub llm_available: bool,
     pub demo_mode: bool,
+    /// ElevenLabs natural voice is configured for warnings.
+    pub elevenlabs_tts: bool,
+    /// The ElevenLabs live voice agent is configured.
+    pub voice_agent_available: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EraseResponse {
+    pub ok: bool,
+    pub deleted_rows: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AgentSessionRequest {
+    #[serde(default)]
+    pub language: Option<Language>,
+}
+
+impl Validate for AgentSessionRequest {
+    fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AgentSessionResponse {
+    /// Short-lived WebRTC token from ElevenLabs. The API key never reaches the browser.
+    pub conversation_token: String,
+    pub server_location: String,
+    pub language: Language,
+    pub first_message: String,
+    /// Context for the agent prompt (no user id, no message text).
+    pub dynamic_variables: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
